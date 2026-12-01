@@ -1,3 +1,5 @@
+import { APP_SUBTITLE, APP_TITLE } from '@/config/app';
+
 interface BrandLogoProps {
   collapsed?: boolean;
 }
@@ -20,8 +22,8 @@ export default function BrandLogo({ collapsed = false }: BrandLogoProps) {
       </svg>
       {!collapsed && (
         <div className="brand-copy">
-          <strong>人脸通</strong>
-          <span>一体化管理平台</span>
+          <strong>{APP_TITLE}</strong>
+          <span>{APP_SUBTITLE}</span>
         </div>
       )}
     </div>

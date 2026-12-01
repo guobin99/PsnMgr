@@ -42,6 +42,14 @@ const registry: Record<string, ComponentType> = {
   '/card/card-loss': lazy(() => import('@/pages/card/CardLossPage')),
   '/card/card-import': lazy(() => import('@/pages/card/IdCardImportPage')),
   '/card/personal': lazy(() => import('@/pages/card/PersonalAccountPage')),
+
+  // 卡务中心-资金业务
+  '/card/recharge': lazy(() => import('@/pages/card/RechargePage')),
+  '/card/withdraw': lazy(() => import('@/pages/card/WithdrawPage')),
+  '/card/transfer': lazy(() => import('@/pages/card/TransferPage')),
+  '/card/subsidy': lazy(() => import('@/pages/card/SubsidyPage')),
+  '/card/cashier-auth': lazy(() => import('@/pages/card/CashierAuthPage')),
+  '/card/pay-order': lazy(() => import('@/pages/card/PayOrderPage')),
 };
 
 /** 查找路径对应的真实页面；未注册返回 null，由调用方回退占位组件 */

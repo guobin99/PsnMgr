@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
@@ -25,14 +25,21 @@ import { fetchCardDeptTree } from '@/services/card';
 import {
   changePersonalPassword,
   exportPersonalAccount,
+  exportPersonalFlows,
   fetchPersonalDetail,
   fetchPersonalFlows,
   searchPersonal,
 } from '@/services/cardAccount';
 import type { CardDeptNode } from '@/types/card';
 import type { CardFlowRow, CardPersonalDetail, CardPersonalRow } from '@/types/cardAccount';
-import { CardDeptSearchRow, CardDeptTreePanel, formatDateTime } from './shared';
-import { FLOW_TYPE_OPTIONS, cardStateTag, directionText, money } from './accountShared';
+import { CardDeptSearchRow, CardDeptTreePanel, filterCardDeptNodes, formatDateTime } from './shared';
+import {
+  FLOW_TYPE_OPTIONS,
+  PERSON_SCOPE_OPTIONS,
+  cardStateTagOf,
+  directionText,
+  money,
+} from './accountShared';
 
 interface PwdFormValues {
   OldPassword?: string;
@@ -55,11 +62,13 @@ export default function PersonalAccountPage() {
   const [deptLoading, setDeptLoading] = useState(false);
   const [deptKeyword, setDeptKeyword] = useState('');
   const [deptId, setDeptId] = useState<number | undefined>();
+  const [showDisabled, setShowDisabled] = useState(false);
 
   const [rows, setRows] = useState<CardPersonalRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [personScope, setPersonScope] = useState<'active' | 'deleted' | 'all'>('active');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -77,6 +86,7 @@ export default function PersonalAccountPage() {
 
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
+  const [flowExporting, setFlowExporting] = useState(false);
   const [pwdForm] = Form.useForm<PwdFormValues>();
 
   const loadDeptTree = useCallback(() => {
@@ -91,12 +101,23 @@ export default function PersonalAccountPage() {
     loadDeptTree();
   }, [loadDeptTree]);
 
+  const treeDeptNodes = useMemo(
+    () => (showDisabled ? deptNodes : deptNodes.filter((node) => node.isDel !== true)),
+    [deptNodes, showDisabled],
+  );
+  const disabledDeptCount = useMemo(() => deptNodes.filter((node) => node.isDel === true).length, [deptNodes]);
+  const matchedDeptCount = useMemo(
+    () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
+    [treeDeptNodes, deptKeyword],
+  );
+
   const load = useCallback(() => {
     setLoading(true);
     searchPersonal({
       keyword: keyword.trim() || undefined,
       deptId,
       includeChildren: true,
+      personScope,
       page,
       pageSize,
     })
@@ -110,7 +131,7 @@ export default function PersonalAccountPage() {
         message.error(error instanceof Error ? error.message : '读取账户失败');
       })
       .finally(() => setLoading(false));
-  }, [keyword, deptId, page, pageSize, message]);
+  }, [keyword, deptId, personScope, page, pageSize, message]);
 
   useEffect(() => {
     load();
@@ -169,6 +190,28 @@ export default function PersonalAccountPage() {
     }
   };
 
+  /** 按当前时间区间与流水类型导出统一流水 */
+  const handleExportFlows = async () => {
+    if (!detail) return;
+    setFlowExporting(true);
+    try {
+      await exportPersonalFlows(
+        detail.person.personId,
+        {
+          startTime: flowRange[0].format('YYYY-MM-DD'),
+          endTime: flowRange[1].format('YYYY-MM-DD'),
+          types: flowTypes.join(','),
+        },
+        detail.person.personNo,
+      );
+      message.success('已开始导出');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出失败');
+    } finally {
+      setFlowExporting(false);
+    }
+  };
+
   const submitPwd = async () => {
     if (!detail) return;
     const values = await pwdForm.validateFields();
@@ -205,12 +248,11 @@ export default function PersonalAccountPage() {
     { title: '部门', dataIndex: 'deptName', key: 'deptName', width: 170, render: (value: string | null) => value || '-' },
     { title: '卡号', dataIndex: 'cardNo', key: 'cardNo', width: 130, render: (value: string | null) => value || '-' },
     { title: '卡类', key: 'typeNo', width: 150, render: (_, record) => (record.typeNo ? `${record.typeNo} ${record.typeName ?? ''}` : '-') },
-    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTag(record.cardState) },
-    { title: '主账户', dataIndex: 'balance', key: 'balance', width: 110, align: 'right', render: (value: number | null) => `¥${money(value)}` },
-    { title: '小账户', dataIndex: 'smallBalance', key: 'smallBalance', width: 110, align: 'right', render: (value: number | null) => `¥${money(value)}` },
-    { title: '补贴', dataIndex: 'subsidyFund', key: 'subsidyFund', width: 100, align: 'right', render: (value: number | null) => `¥${money(value)}` },
-    { title: 'IC 余额', dataIndex: 'icBalance', key: 'icBalance', width: 100, align: 'right', render: (value: number | null) => `¥${money(value)}` },
-    { title: '有效期', dataIndex: 'validDate', key: 'validDate', width: 120, render: (value: string | null) => (value ? value.slice(0, 10) : '长期') },
+    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTagOf(record) },
+    { title: '主账户', dataIndex: 'balance', key: 'balance', width: 110, align: 'right', render: (value: number | null, record) => (record.closed ? '-' : `¥${money(value)}`) },
+    { title: '小账户', dataIndex: 'smallBalance', key: 'smallBalance', width: 110, align: 'right', render: (value: number | null, record) => (record.closed ? '-' : `¥${money(value)}`) },
+    { title: '有效期', dataIndex: 'validDate', key: 'validDate', width: 120, render: (value: string | null, record) => (record.closed ? '-' : value ? value.slice(0, 10) : '长期') },
+    { title: '销户时间', dataIndex: 'closeDate', key: 'closeDate', width: 150, render: (value: string | null) => (value ? formatDateTime(value) : '-') },
     {
       title: '操作',
       key: 'actions',
@@ -248,9 +290,15 @@ export default function PersonalAccountPage() {
             </Button>
           }
         >
-          <CardDeptSearchRow keyword={deptKeyword} onKeywordChange={setDeptKeyword} />
+          <CardDeptSearchRow
+            keyword={deptKeyword}
+            onKeywordChange={setDeptKeyword}
+            showDisabled={showDisabled}
+            disabledCount={disabledDeptCount}
+            onToggleDisabled={() => setShowDisabled((prev) => !prev)}
+          />
           <CardDeptTreePanel
-            nodes={deptNodes}
+            nodes={treeDeptNodes}
             loading={deptLoading}
             selectedKey={deptId}
             keyword={deptKeyword}
@@ -260,7 +308,13 @@ export default function PersonalAccountPage() {
             }}
           />
           <div className="card-tree-footer">
-            <span className="card-muted">{deptId ? '已选部门，含下级' : '全部部门'}</span>
+            <span className="card-muted">
+              {deptKeyword.trim()
+                ? `匹配 ${matchedDeptCount} 个部门`
+                : showDisabled && disabledDeptCount > 0
+                  ? `共 ${treeDeptNodes.length} 个部门（含 ${disabledDeptCount} 个停用）`
+                  : `共 ${treeDeptNodes.length} 个部门${disabledDeptCount > 0 ? `，已隐藏 ${disabledDeptCount} 个停用` : ''}`}
+            </span>
             <Button size="small" type="link" disabled={!deptId} onClick={() => setDeptId(undefined)}>
               清除
             </Button>
@@ -281,10 +335,23 @@ export default function PersonalAccountPage() {
               setKeyword(event.target.value);
             }}
           />
+          <Select
+            style={{ width: 140 }}
+            value={personScope}
+            onChange={(value) => {
+              setPage(1);
+              setPersonScope(value);
+            }}
+            options={PERSON_SCOPE_OPTIONS}
+          />
           <Button icon={<ReloadOutlined />} onClick={load}>
             刷新
           </Button>
-          <span className="card-muted">只显示已开户人员；销户、冻结、挂失请在对应页面办理</span>
+          <span className="card-muted">
+            {personScope === 'active'
+              ? '默认只显示在册人员的账户；可切换到已注销人员查账户与流水'
+              : '已注销人员仅提供查询与流水查看，销户、冻结、挂失请在对应页面办理'}
+          </span>
         </div>
 
         <Table
@@ -293,7 +360,7 @@ export default function PersonalAccountPage() {
           loading={loading}
           columns={columns}
           dataSource={rows}
-          scroll={{ x: 1560 }}
+          scroll={{ x: 1400 }}
           pagination={{
             current: page,
             pageSize,
@@ -321,7 +388,7 @@ export default function PersonalAccountPage() {
         destroyOnClose
         extra={
           <Space>
-            {has('card:personal:changePwd') ? (
+            {has('card:personal:changePwd') && !detail?.account.closed ? (
               <Button
                 icon={<KeyOutlined />}
                 onClick={() => {
@@ -333,7 +400,7 @@ export default function PersonalAccountPage() {
                 修改密码
               </Button>
             ) : null}
-            {has('card:personal:export') ? (
+            {has('card:personal:export') && !detail?.account.closed ? (
               <Button icon={<DownloadOutlined />} onClick={handleExport}>
                 导出
               </Button>
@@ -357,11 +424,24 @@ export default function PersonalAccountPage() {
 
             <Descriptions size="small" bordered column={3} title="基本信息">
               <Descriptions.Item label="人员编号">{detail.person.personNo || '-'}</Descriptions.Item>
-              <Descriptions.Item label="姓名">{detail.person.personName || '-'}</Descriptions.Item>
+              <Descriptions.Item label="姓名">
+                {detail.person.personName || '-'}
+                {detail.person.personIsDel ? (
+                  <Tag color="default" style={{ marginLeft: 6 }}>
+                    已注销
+                  </Tag>
+                ) : null}
+              </Descriptions.Item>
               <Descriptions.Item label="部门">{detail.person.deptName || '-'}</Descriptions.Item>
               <Descriptions.Item label="卡号">{detail.person.cardNo || '-'}</Descriptions.Item>
               <Descriptions.Item label="卡序列号">{detail.person.cardSn || '-'}</Descriptions.Item>
-              <Descriptions.Item label="卡状态">{cardStateTag(detail.account.cardState)}</Descriptions.Item>
+              <Descriptions.Item label="卡状态">
+                {cardStateTagOf({
+                  cardState: detail.account.cardState,
+                  closed: detail.account.closed,
+                  personIsDel: detail.person.personIsDel,
+                })}
+              </Descriptions.Item>
               <Descriptions.Item label="卡类">
                 {detail.account.typeNo ? `${detail.account.typeNo} ${detail.account.typeName ?? ''}` : '-'}
               </Descriptions.Item>
@@ -373,16 +453,25 @@ export default function PersonalAccountPage() {
                 {detail.account.pwdConfigured === 1 ? <Tag color="green">已设置</Tag> : <Tag>未设置</Tag>}
               </Descriptions.Item>
               <Descriptions.Item label="最近更新">{formatDateTime(detail.account.updateTime)}</Descriptions.Item>
+              <Descriptions.Item label="销户时间">{formatDateTime(detail.account.closeDate)}</Descriptions.Item>
               <Descriptions.Item label="冻结原因">
                 {detail.account.lockReasonText || <span className="card-muted">-</span>}
               </Descriptions.Item>
             </Descriptions>
 
+            {detail.account.closed ? (
+              <Alert
+                style={{ marginTop: 12 }}
+                type="info"
+                showIcon
+                message="该人员已销户，账户已结清"
+                description="销户时账户余额已退还给人员，销户记录与历史流水仍可查询与导出；如需重新用卡，请先开户。"
+              />
+            ) : null}
+
             <Descriptions size="small" bordered column={4} title="资金" style={{ marginTop: 16 }}>
               <Descriptions.Item label="主账户">¥{money(detail.amounts.balance)}</Descriptions.Item>
               <Descriptions.Item label="小账户">¥{money(detail.amounts.smallBalance)}</Descriptions.Item>
-              <Descriptions.Item label="补贴">¥{money(detail.amounts.subsidyFund)}</Descriptions.Item>
-              <Descriptions.Item label="IC 卡内">¥{money(detail.amounts.icBalance)}</Descriptions.Item>
               <Descriptions.Item label="押金">¥{money(detail.amounts.foregift)}</Descriptions.Item>
               <Descriptions.Item label="卡费">
                 <Tooltip title="卡费只登记不退还">¥{money(detail.amounts.charge)}</Tooltip>
@@ -392,16 +481,18 @@ export default function PersonalAccountPage() {
               </Descriptions.Item>
             </Descriptions>
 
-            <Descriptions size="small" bordered column={4} title="限额与规则" style={{ marginTop: 16 }}>
-              <Descriptions.Item label="最低余额">¥{money(detail.limits.minBalance)}</Descriptions.Item>
-              <Descriptions.Item label="单次消费限额">¥{money(detail.limits.sfMaxFund)}</Descriptions.Item>
-              <Descriptions.Item label="日消费限额">¥{money(detail.limits.sfMaxDayFund)}</Descriptions.Item>
-              <Descriptions.Item label="每日次数">{detail.limits.sfLimitTimes}</Descriptions.Item>
-              <Descriptions.Item label="IC 卡上限">¥{money(detail.limits.maxIcFunds)}</Descriptions.Item>
-              <Descriptions.Item label="小账户折扣">{detail.limits.smallDiscount}%</Descriptions.Item>
-              <Descriptions.Item label="小账户上限">¥{money(detail.limits.smallAccountMax)}</Descriptions.Item>
-              <Descriptions.Item label="黑名单保留">{detail.limits.blackDays} 天</Descriptions.Item>
-            </Descriptions>
+            {detail.account.closed ? null : (
+              <Descriptions size="small" bordered column={4} title="限额与规则" style={{ marginTop: 16 }}>
+                <Descriptions.Item label="最低余额">¥{money(detail.limits.minBalance)}</Descriptions.Item>
+                <Descriptions.Item label="单次消费限额">¥{money(detail.limits.sfMaxFund)}</Descriptions.Item>
+                <Descriptions.Item label="日消费限额">¥{money(detail.limits.sfMaxDayFund)}</Descriptions.Item>
+                <Descriptions.Item label="每日次数">{detail.limits.sfLimitTimes}</Descriptions.Item>
+                <Descriptions.Item label="IC 卡上限">¥{money(detail.limits.maxIcFunds)}</Descriptions.Item>
+                <Descriptions.Item label="小账户折扣">{detail.limits.smallDiscount}%</Descriptions.Item>
+                <Descriptions.Item label="小账户上限">¥{money(detail.limits.smallAccountMax)}</Descriptions.Item>
+                <Descriptions.Item label="黑名单保留">{detail.limits.blackDays} 天</Descriptions.Item>
+              </Descriptions>
+            )}
 
             <div className="system-toolbar" style={{ marginTop: 16 }}>
               <span className="card-toolbar-label">统一流水</span>
@@ -428,7 +519,14 @@ export default function PersonalAccountPage() {
               <Button icon={<ReloadOutlined />} onClick={() => loadFlows(detail.person.personId)}>
                 刷新
               </Button>
-              <span className="card-muted">单次查询跨度不超过 1 年，导出上限 5000 条</span>
+              {has('card:personal:export') ? (
+                <Button icon={<DownloadOutlined />} loading={flowExporting} onClick={handleExportFlows}>
+                  导出
+                </Button>
+              ) : null}
+              <span className="card-muted">
+                截止日当天包含全天记录；单次查询跨度不超过 1 年，导出口径与当前筛选一致（上限 5000 条）
+              </span>
             </div>
 
             <Table

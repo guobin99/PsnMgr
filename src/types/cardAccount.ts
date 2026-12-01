@@ -85,6 +85,29 @@ export interface CardAccountTypeSavePayload {
   TypeSign?: string;
 }
 
+/** 账户类别“使用范围”终端机候选（ST_MOC 中 System_No 为 LH / SF 的记录） */
+export interface CardAccountTypeMachineOption {
+  mocNo: string;
+  mocName?: string | null;
+  systemNo?: string | null;
+}
+
+/** 账户类别“使用范围”餐别候选（SF_Repast） */
+export interface CardAccountTypeRepastOption {
+  repastNo: string;
+  repastName?: string | null;
+  bgnTime?: string | null;
+  endTime?: string | null;
+}
+
+/** 账户类别“使用范围”候选数据：卡类型决定 Is_OnlySubsidy 是否可见 */
+export interface CardAccountTypeUsageOptions {
+  cardType?: string | null;
+  isIcCard: boolean;
+  machines: CardAccountTypeMachineOption[];
+  repasts: CardAccountTypeRepastOption[];
+}
+
 /* ---------------- 开户与销户 ---------------- */
 
 export interface CardAccountRow {
@@ -134,6 +157,10 @@ export interface CardOpenOptions {
   supplyRemark: string;
   pwdVerifyMode: string;
   blacklistCheck: number;
+  /** 账户信息设置登记的卡类型（ST_CardInfo.Card_Type） */
+  cardType?: string | null;
+  /** 是否 IC 卡：只有 IC 卡才有小账户（电子钱包） */
+  isIcCard?: boolean;
 }
 
 export interface CardAvailability {
@@ -192,7 +219,10 @@ export interface CardRefundPreview {
   foregift: number;
   charge: number;
   icBalance: number;
-  subsidyFund: number;
+  /** 账户信息设置登记的卡类型（ST_CardInfo.Card_Type） */
+  cardType?: string | null;
+  /** 是否 IC 卡：只有 IC 卡才启用读卡余额 */
+  isIcCard?: boolean;
   refundFund: number;
   dbFund: number;
   newDate?: string | null;
@@ -233,6 +263,7 @@ export interface CardCloseRecordRow {
   personId: number;
   personNo?: string | null;
   personName?: string | null;
+  deptName?: string | null;
   cardNo?: string | null;
   newDate?: string | null;
   delDate?: string | null;
@@ -284,6 +315,12 @@ export interface CardCardRow {
   lostDays: number;
   longTerm: boolean;
   lostChannel?: string | null;
+  /** 人员是否已注销：只取 ST_Person.Is_Del，0 在册、1 注销 */
+  personIsDel?: boolean | null;
+  /** 是否已销户（无 ST_Card 行且 ST_DeleteCard 有记录），此时 cardState 为空、只能查看历史 */
+  closed?: boolean | null;
+  /** 最近一次销户时间，来自 ST_DeleteCard */
+  closeDate?: string | null;
 }
 
 export interface CardLogRow {
@@ -393,6 +430,10 @@ export interface CardAlterRow {
   personId: number;
   personNo?: string | null;
   personName?: string | null;
+  deptId?: number | null;
+  deptNo?: string | null;
+  deptName?: string | null;
+  personIsDel?: boolean | null;
   alterDate?: string | null;
   cardNo?: string | null;
   newCardNo?: string | null;
@@ -507,8 +548,12 @@ export interface CardPersonalRow {
   cardStateText?: string | null;
   balance?: number | null;
   smallBalance?: number | null;
-  subsidyFund?: number | null;
-  icBalance?: number | null;
+  /** 人员是否已注销：只取 ST_Person.Is_Del，0 在册、1 注销 */
+  personIsDel?: boolean | null;
+  /** 是否已销户：ST_Card 无行且 ST_DeleteCard 有记录 */
+  closed?: boolean | null;
+  /** 最近一次销户时间 */
+  closeDate?: string | null;
   validDate?: string | null;
 }
 
@@ -535,13 +580,19 @@ export interface CardPersonalDetail {
     deptName?: string | null;
     cardNo?: string | null;
     cardSn?: string | null;
+    /** 人员是否已注销：只取 ST_Person.Is_Del */
+    personIsDel?: boolean | null;
   };
   account: {
     typeNo?: string | null;
     typeName?: string | null;
-    cardState: number;
+    cardState?: number | null;
     cardStateText?: string | null;
     allowedActions?: string[] | null;
+    /** 是否已销户：已销户人员没有 ST_Card 行，余额、限额均为 0 */
+    closed?: boolean | null;
+    /** 最近一次销户时间 */
+    closeDate?: string | null;
     newDate?: string | null;
     validDate?: string | null;
     cardUserNo?: string | null;

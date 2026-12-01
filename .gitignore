@@ -5,3 +5,6 @@ dist
 *.local
 .env
 .DS_Store
+doc/.tmp_*
+*.zip
+*.bak-*

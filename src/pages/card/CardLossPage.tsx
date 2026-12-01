@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
@@ -10,6 +10,7 @@ import {
   Input,
   Modal,
   Radio,
+  Select,
   Space,
   Switch,
   Table,
@@ -19,10 +20,21 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { usePermission } from '@/hooks/usePermission';
+import { fetchCardDeptTree } from '@/services/card';
 import { fetchLossHistory, fetchLossList, lossCard, unlossCard } from '@/services/cardAccount';
 import type { CardCardRow, CardLogRow } from '@/types/cardAccount';
-import { formatDateTime } from './shared';
-import { LOSS_REASONS, cardStateTag, money, newRequestNo, opTypeText } from './accountShared';
+import type { CardDeptNode } from '@/types/card';
+import { CardDeptSearchRow, CardDeptTreePanel, filterCardDeptNodes, formatDateTime } from './shared';
+import {
+  CARD_STATE_OPTIONS,
+  LOSS_REASONS,
+  PERSON_SCOPE_OPTIONS,
+  cardStateTagOf,
+  isCardReadOnly,
+  money,
+  newRequestNo,
+  opTypeText,
+} from './accountShared';
 
 interface LossFormValues {
   ReasonText: string;
@@ -42,11 +54,18 @@ export default function CardLossPage() {
   const { message } = App.useApp();
   const { has } = usePermission();
 
+  const [deptNodes, setDeptNodes] = useState<CardDeptNode[]>([]);
+  const [deptLoading, setDeptLoading] = useState(false);
+  const [deptKeyword, setDeptKeyword] = useState('');
+  const [deptId, setDeptId] = useState<number | undefined>();
+  const [showDisabled, setShowDisabled] = useState(false);
+
   const [rows, setRows] = useState<CardCardRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
-  const [allStates, setAllStates] = useState(false);
+  const [cardState, setCardState] = useState<number | undefined>();
+  const [personScope, setPersonScope] = useState<'active' | 'deleted' | 'all'>('active');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [remindDays, setRemindDays] = useState(30);
@@ -61,11 +80,37 @@ export default function CardLossPage() {
   const [historyItems, setHistoryItems] = useState<CardLogRow[]>([]);
   const [historyTitle, setHistoryTitle] = useState('');
 
+  const loadDeptTree = useCallback(() => {
+    setDeptLoading(true);
+    fetchCardDeptTree(true)
+      .then(setDeptNodes)
+      .catch(() => setDeptNodes([]))
+      .finally(() => setDeptLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadDeptTree();
+  }, [loadDeptTree]);
+
+  const treeDeptNodes = useMemo(
+    () => (showDisabled ? deptNodes : deptNodes.filter((node) => node.isDel !== true)),
+    [deptNodes, showDisabled],
+  );
+  const disabledDeptCount = useMemo(() => deptNodes.filter((node) => node.isDel === true).length, [deptNodes]);
+  const matchedDeptCount = useMemo(
+    () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
+    [treeDeptNodes, deptKeyword],
+  );
+
   const load = useCallback(() => {
     setLoading(true);
     fetchLossList({
       keyword: keyword.trim() || undefined,
-      allStates,
+      // 默认不限定卡状态：在册人员的正常卡要查得到才能挂失，挂失卡要查得到才能解挂
+      cardState,
+      deptId,
+      includeChildren: true,
+      personScope,
       page,
       pageSize,
     })
@@ -80,7 +125,7 @@ export default function CardLossPage() {
         message.error(error instanceof Error ? error.message : '读取挂失清单失败');
       })
       .finally(() => setLoading(false));
-  }, [keyword, allStates, page, pageSize, message]);
+  }, [keyword, cardState, deptId, personScope, page, pageSize, message]);
 
   useEffect(() => {
     load();
@@ -172,8 +217,15 @@ export default function CardLossPage() {
     { title: '部门', dataIndex: 'deptName', key: 'deptName', width: 160, render: (value: string | null) => value || '-' },
     { title: '卡号', dataIndex: 'cardNo', key: 'cardNo', width: 130, render: (value: string | null) => value || '-' },
     { title: '卡类', key: 'typeNo', width: 150, render: (_, record) => (record.typeNo ? `${record.typeNo} ${record.typeName ?? ''}` : '-') },
-    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTag(record.cardState) },
+    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTagOf(record) },
     { title: '主账户', dataIndex: 'balance', key: 'balance', width: 100, align: 'right', render: (value: number | null) => money(value) },
+    {
+      title: '销户时间',
+      dataIndex: 'closeDate',
+      key: 'closeDate',
+      width: 150,
+      render: (value: string | null) => formatDateTime(value),
+    },
     {
       title: '挂失天数',
       key: 'lostDays',
@@ -209,8 +261,14 @@ export default function CardLossPage() {
               type="link"
               size="small"
               danger
-              disabled={record.cardState !== 0}
-              title={record.cardState !== 0 ? '只有正常状态可以挂失' : undefined}
+              disabled={isCardReadOnly(record) || record.cardState !== 0}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理挂失'
+                  : record.cardState !== 0
+                    ? '只有正常状态可以挂失'
+                    : undefined
+              }
               onClick={() => openLoss(record)}
             >
               挂失
@@ -220,8 +278,14 @@ export default function CardLossPage() {
             <Button
               type="link"
               size="small"
-              disabled={record.cardState !== 1}
-              title={record.cardState !== 1 ? '只有挂失状态可以解挂' : undefined}
+              disabled={isCardReadOnly(record) || record.cardState !== 1}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理解挂'
+                  : record.cardState !== 1
+                    ? '只有挂失状态可以解挂'
+                    : undefined
+              }
               onClick={() => openUnloss(record)}
             >
               解挂
@@ -236,7 +300,50 @@ export default function CardLossPage() {
   ];
 
   return (
-    <div className="system-page system-page-single">
+    <div className="system-page">
+      <aside>
+        <Card
+          size="small"
+          className="system-context-card"
+          title="组织结构"
+          extra={
+            <Button size="small" type="text" icon={<ReloadOutlined />} onClick={loadDeptTree}>
+              刷新
+            </Button>
+          }
+        >
+          <CardDeptSearchRow
+            keyword={deptKeyword}
+            onKeywordChange={setDeptKeyword}
+            showDisabled={showDisabled}
+            disabledCount={disabledDeptCount}
+            onToggleDisabled={() => setShowDisabled((prev) => !prev)}
+          />
+          <CardDeptTreePanel
+            nodes={treeDeptNodes}
+            loading={deptLoading}
+            selectedKey={deptId}
+            keyword={deptKeyword}
+            onSelect={(value) => {
+              setPage(1);
+              setDeptId(value);
+            }}
+          />
+          <div className="card-tree-footer">
+            <span className="card-muted">
+              {deptKeyword.trim()
+                ? `匹配 ${matchedDeptCount} 个部门`
+                : showDisabled && disabledDeptCount > 0
+                  ? `共 ${treeDeptNodes.length} 个部门（含 ${disabledDeptCount} 个停用）`
+                  : `共 ${treeDeptNodes.length} 个部门${disabledDeptCount > 0 ? `，已隐藏 ${disabledDeptCount} 个停用` : ''}`}
+            </span>
+            <Button size="small" type="link" disabled={!deptId} onClick={() => setDeptId(undefined)}>
+              清除
+            </Button>
+          </div>
+        </Card>
+      </aside>
+
       <section className="system-workspace">
         <div className="system-toolbar">
           <Input
@@ -250,21 +357,36 @@ export default function CardLossPage() {
               setKeyword(event.target.value);
             }}
           />
-          <Space size={6}>
-            <span className="card-muted">显示全部状态</span>
-            <Switch
-              size="small"
-              checked={allStates}
+          <Select
+            style={{ width: 140 }}
+            value={personScope}
+            onChange={(value) => {
+              setPage(1);
+              setPersonScope(value);
+            }}
+            options={PERSON_SCOPE_OPTIONS}
+          />
+          {personScope === 'active' ? (
+            <Select
+              allowClear
+              style={{ width: 140 }}
+              placeholder="全部卡状态"
+              value={cardState}
               onChange={(value) => {
                 setPage(1);
-                setAllStates(value);
+                setCardState(value);
               }}
+              options={CARD_STATE_OPTIONS}
             />
-          </Space>
+          ) : null}
           <Button icon={<ReloadOutlined />} onClick={load}>
             刷新
           </Button>
-          <span className="card-muted">挂失超过 {remindDays} 天标记为待处理；已补卡的挂失记录不可解挂</span>
+          <span className="card-muted">
+            {personScope === 'active'
+              ? `默认查询全部卡状态（正常可直接挂失、挂失可解挂）；挂失超过 ${remindDays} 天标记为待处理，已补卡的挂失记录不可解挂`
+              : '已注销 / 已销户 / 未开户人员没有可用卡，只能查看挂失解挂历史，不能办理挂失与解挂'}
+          </span>
         </div>
 
         <Table

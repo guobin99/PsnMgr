@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
@@ -12,6 +12,7 @@ import {
   InputNumber,
   Modal,
   Radio,
+  Select,
   Space,
   Switch,
   Table,
@@ -22,6 +23,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { usePermission } from '@/hooks/usePermission';
+import { fetchCardDeptTree } from '@/services/card';
 import {
   changeCard,
   checkNewCardNo,
@@ -30,8 +32,16 @@ import {
   fetchChangeContext,
 } from '@/services/cardAccount';
 import type { CardAlterRow, CardCardRow, CardChangeContext } from '@/types/cardAccount';
-import { formatDateTime } from './shared';
-import { cardStateTag, money, newRequestNo } from './accountShared';
+import type { CardDeptNode } from '@/types/card';
+import { CardDeptSearchRow, CardDeptTreePanel, filterCardDeptNodes, formatDateTime } from './shared';
+import {
+  PERSON_SCOPE_OPTIONS,
+  cardStateTag,
+  cardStateTagOf,
+  isCardReadOnly,
+  money,
+  newRequestNo,
+} from './accountShared';
 
 interface ChangeFormValues {
   NewCardNo: string;
@@ -47,12 +57,20 @@ interface ChangeFormValues {
 /**
  * 换卡与补卡：旧卡入黑名单、人员卡号改写、IC 卡清小账户并恢复状态。
  * 换卡允许正常与挂失状态，补卡只允许挂失状态；工本费只登记不退。
+ * 在册 / 注销只按 ST_Person.Is_Del 判定；已注销、已销户、未开户人员没有可用卡，只能查换卡记录。
  */
 export default function CardChangePage() {
   const { message, modal } = App.useApp();
   const { has } = usePermission();
 
+  const [deptNodes, setDeptNodes] = useState<CardDeptNode[]>([]);
+  const [deptLoading, setDeptLoading] = useState(false);
+  const [deptKeyword, setDeptKeyword] = useState('');
+  const [deptId, setDeptId] = useState<number | undefined>();
+  const [showDisabled, setShowDisabled] = useState(false);
+
   const [tab, setTab] = useState<'cards' | 'records'>('cards');
+  const [personScope, setPersonScope] = useState<'active' | 'deleted' | 'all'>('active');
 
   const [rows, setRows] = useState<CardCardRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -75,9 +93,38 @@ export default function CardChangePage() {
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<ChangeFormValues>();
 
+  const loadDeptTree = useCallback(() => {
+    setDeptLoading(true);
+    fetchCardDeptTree(true)
+      .then(setDeptNodes)
+      .catch(() => setDeptNodes([]))
+      .finally(() => setDeptLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadDeptTree();
+  }, [loadDeptTree]);
+
+  const treeDeptNodes = useMemo(
+    () => (showDisabled ? deptNodes : deptNodes.filter((node) => node.isDel !== true)),
+    [deptNodes, showDisabled],
+  );
+  const disabledDeptCount = useMemo(() => deptNodes.filter((node) => node.isDel === true).length, [deptNodes]);
+  const matchedDeptCount = useMemo(
+    () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
+    [treeDeptNodes, deptKeyword],
+  );
+
   const load = useCallback(() => {
     setLoading(true);
-    fetchCards({ keyword: keyword.trim() || undefined, page, pageSize })
+    fetchCards({
+      keyword: keyword.trim() || undefined,
+      deptId,
+      includeChildren: true,
+      personScope,
+      page,
+      pageSize,
+    })
       .then((result) => {
         setRows(result.items);
         setTotal(result.total);
@@ -88,7 +135,7 @@ export default function CardChangePage() {
         message.error(error instanceof Error ? error.message : '读取卡片列表失败');
       })
       .finally(() => setLoading(false));
-  }, [keyword, page, pageSize, message]);
+  }, [keyword, deptId, personScope, page, pageSize, message]);
 
   useEffect(() => {
     load();
@@ -100,6 +147,9 @@ export default function CardChangePage() {
       keyword: recordKeyword.trim() || undefined,
       from: recordRange?.[0]?.format('YYYY-MM-DD'),
       to: recordRange?.[1]?.format('YYYY-MM-DD'),
+      deptId,
+      includeChildren: true,
+      personScope,
       page,
       pageSize,
     })
@@ -113,7 +163,7 @@ export default function CardChangePage() {
         message.error(error instanceof Error ? error.message : '读取换卡记录失败');
       })
       .finally(() => setRecordLoading(false));
-  }, [recordKeyword, recordRange, page, pageSize, message]);
+  }, [recordKeyword, recordRange, deptId, personScope, page, pageSize, message]);
 
   useEffect(() => {
     if (tab === 'records') loadRecords();
@@ -190,7 +240,7 @@ export default function CardChangePage() {
       const result = await changeCard(target.personId, {
         OldCardNo: context?.oldCardNo ?? undefined,
         NewCardNo: values.NewCardNo.trim(),
-        NewCardSn: values.NewCardSn?.trim() || undefined,
+        NewCardSn: context?.isIcCard ? values.NewCardSn?.trim() || undefined : undefined,
         AlterFee: values.AlterFee ?? 0,
         ResetPassword: values.ResetPassword === true,
         NewPassword: values.ResetPassword ? values.NewPassword?.trim() || undefined : undefined,
@@ -220,9 +270,16 @@ export default function CardChangePage() {
     { title: '卡号', dataIndex: 'cardNo', key: 'cardNo', width: 130, render: (value: string | null) => value || '-' },
     { title: '卡序列号', dataIndex: 'cardSn', key: 'cardSn', width: 120, render: (value: string | null) => value || '-' },
     { title: '卡类', key: 'typeNo', width: 150, render: (_, record) => (record.typeNo ? `${record.typeNo} ${record.typeName ?? ''}` : '-') },
-    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTag(record.cardState) },
+    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTagOf(record) },
     { title: '主账户', dataIndex: 'balance', key: 'balance', width: 100, align: 'right', render: (value: number | null) => money(value) },
     { title: '小账户', dataIndex: 'smallBalance', key: 'smallBalance', width: 100, align: 'right', render: (value: number | null) => money(value) },
+    {
+      title: '销户时间',
+      dataIndex: 'closeDate',
+      key: 'closeDate',
+      width: 150,
+      render: (value: string | null) => formatDateTime(value),
+    },
     { title: '换卡次数', dataIndex: 'alterCount', key: 'alterCount', width: 100, align: 'right', render: (value: number) => (value > 0 ? <Tag color="blue">{value} 次</Tag> : <span className="card-muted">0</span>) },
     { title: '最近冻结', dataIndex: 'lastLockTime', key: 'lastLockTime', width: 150, render: (value: string | null) => formatDateTime(value) },
     {
@@ -237,8 +294,14 @@ export default function CardChangePage() {
               type="link"
               size="small"
               icon={<SwapOutlined />}
-              disabled={record.cardState !== 0 && record.cardState !== 1}
-              title={record.cardState === 2 ? '冻结状态不允许换卡' : undefined}
+              disabled={isCardReadOnly(record) || (record.cardState !== 0 && record.cardState !== 1)}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理换卡'
+                  : record.cardState === 2
+                    ? '冻结状态不允许换卡'
+                    : undefined
+              }
               onClick={() => openChange(record, 'CHANGE')}
             >
               换卡
@@ -248,8 +311,14 @@ export default function CardChangePage() {
             <Button
               type="link"
               size="small"
-              disabled={record.cardState !== 1}
-              title={record.cardState !== 1 ? '补卡只允许挂失状态' : undefined}
+              disabled={isCardReadOnly(record) || record.cardState !== 1}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理补卡'
+                  : record.cardState !== 1
+                    ? '补卡只允许挂失状态'
+                    : undefined
+              }
               onClick={() => openChange(record, 'REPLACE')}
             >
               补卡
@@ -264,6 +333,19 @@ export default function CardChangePage() {
     { title: '换卡时间', dataIndex: 'alterDate', key: 'alterDate', width: 150, render: (value: string | null) => formatDateTime(value) },
     { title: '人员编号', dataIndex: 'personNo', key: 'personNo', width: 110 },
     { title: '姓名', dataIndex: 'personName', key: 'personName', width: 100 },
+    {
+      title: '部门',
+      dataIndex: 'deptName',
+      key: 'deptName',
+      width: 160,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '人员状态',
+      key: 'personStatus',
+      width: 90,
+      render: (_, record) => (record.personIsDel ? <Tag color="default">已注销</Tag> : <Tag color="green">在册</Tag>),
+    },
     { title: '旧卡号', dataIndex: 'cardNo', key: 'cardNo', width: 130, render: (value: string | null) => value || '-' },
     { title: '新卡号', dataIndex: 'newCardNo', key: 'newCardNo', width: 130, render: (value: string | null) => value || '-' },
     { title: '工本费', dataIndex: 'alterFee', key: 'alterFee', width: 100, align: 'right', render: (value: number | null) => money(value) },
@@ -272,7 +354,50 @@ export default function CardChangePage() {
   ];
 
   return (
-    <div className="system-page system-page-single">
+    <div className="system-page">
+      <aside>
+        <Card
+          size="small"
+          className="system-context-card"
+          title="组织结构"
+          extra={
+            <Button size="small" type="text" icon={<ReloadOutlined />} onClick={loadDeptTree}>
+              刷新
+            </Button>
+          }
+        >
+          <CardDeptSearchRow
+            keyword={deptKeyword}
+            onKeywordChange={setDeptKeyword}
+            showDisabled={showDisabled}
+            disabledCount={disabledDeptCount}
+            onToggleDisabled={() => setShowDisabled((prev) => !prev)}
+          />
+          <CardDeptTreePanel
+            nodes={treeDeptNodes}
+            loading={deptLoading}
+            selectedKey={deptId}
+            keyword={deptKeyword}
+            onSelect={(value) => {
+              setPage(1);
+              setDeptId(value);
+            }}
+          />
+          <div className="card-tree-footer">
+            <span className="card-muted">
+              {deptKeyword.trim()
+                ? `匹配 ${matchedDeptCount} 个部门`
+                : showDisabled && disabledDeptCount > 0
+                  ? `共 ${treeDeptNodes.length} 个部门（含 ${disabledDeptCount} 个停用）`
+                  : `共 ${treeDeptNodes.length} 个部门${disabledDeptCount > 0 ? `，已隐藏 ${disabledDeptCount} 个停用` : ''}`}
+            </span>
+            <Button size="small" type="link" disabled={!deptId} onClick={() => setDeptId(undefined)}>
+              清除
+            </Button>
+          </div>
+        </Card>
+      </aside>
+
       <section className="system-workspace">
         <Tabs
           activeKey={tab}
@@ -298,10 +423,23 @@ export default function CardChangePage() {
                         setKeyword(event.target.value);
                       }}
                     />
+                    <Select
+                      style={{ width: 140 }}
+                      value={personScope}
+                      onChange={(value) => {
+                        setPage(1);
+                        setPersonScope(value);
+                      }}
+                      options={PERSON_SCOPE_OPTIONS}
+                    />
                     <Button icon={<ReloadOutlined />} onClick={load}>
                       刷新
                     </Button>
-                    <span className="card-muted">冻结状态不允许换卡；补卡只允许挂失状态，且原挂失记录保留</span>
+                    <span className="card-muted">
+                      {personScope === 'active'
+                        ? '冻结状态不允许换卡；补卡只允许挂失状态，且原挂失记录保留'
+                        : '已注销 / 已销户 / 未开户人员没有可用卡，只能查看卡务历史，不能办理换卡与补卡'}
+                    </span>
                   </div>
                   <Table
                     rowKey="personId"
@@ -350,6 +488,15 @@ export default function CardChangePage() {
                         setRecordRange(values as [Dayjs, Dayjs] | null);
                       }}
                     />
+                    <Select
+                      style={{ width: 140 }}
+                      value={personScope}
+                      onChange={(value) => {
+                        setPage(1);
+                        setPersonScope(value);
+                      }}
+                      options={PERSON_SCOPE_OPTIONS}
+                    />
                     <Button icon={<ReloadOutlined />} onClick={loadRecords}>
                       刷新
                     </Button>
@@ -360,7 +507,7 @@ export default function CardChangePage() {
                     loading={recordLoading}
                     columns={recordColumns}
                     dataSource={records}
-                    scroll={{ x: 980 }}
+                    scroll={{ x: 1300 }}
                     pagination={{
                       current: page,
                       pageSize,
@@ -441,8 +588,13 @@ export default function CardChangePage() {
                 }}
               />
             </Form.Item>
-            <Form.Item name="NewCardSn" label="新卡序列号" rules={[{ max: 12, message: '不超过 12 位' }]}>
-              <Input maxLength={12} />
+            <Form.Item
+              name="NewCardSn"
+              label="新卡序列号"
+              rules={[{ max: 12, message: '不超过 12 位' }]}
+              extra={context?.isIcCard ? '仅 IC 卡需要录入，最长 12 位' : '账户信息登记的卡类型不是 IC 卡，不启用卡序列号'}
+            >
+              <Input maxLength={12} disabled={!context?.isIcCard} />
             </Form.Item>
             <Form.Item name="AlterFee" label="工本费" extra="只登记不退">
               <InputNumber min={0} max={99999999} precision={2} style={{ width: '100%' }} />

@@ -38,6 +38,8 @@ export interface CardPerson {
   cardState?: number | null;
   cardBalance?: number | null;
   faceStatus: number;
+  /** 可用子系统编号，逗号分隔（来自 ST_SubSysRight） */
+  systems?: string | null;
 }
 
 export interface CardPersonDetail {

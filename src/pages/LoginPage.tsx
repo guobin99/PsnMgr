@@ -4,6 +4,7 @@ import { LockOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-desi
 import { useLocation, useNavigate } from 'react-router-dom';
 import BrandLogo from '@/layouts/components/BrandLogo';
 import { DEMO_PASSWORD, demoAccounts } from '@/config/roles';
+import { APP_BRAND_NAME, APP_FULL_NAME } from '@/config/app';
 import { useAuth } from '@/store/auth';
 import { changePassword } from '@/services/auth';
 import { readText, STORAGE_KEYS } from '@/utils/storage';
@@ -122,7 +123,7 @@ export default function LoginPage() {
           <div className="login-form-title">
             <span>WELCOME BACK</span>
             <h2>欢迎回来</h2>
-            <p>登录人脸通 BS 一体化管理平台</p>
+            <p>登录{APP_FULL_NAME}</p>
           </div>
 
           <Form<LoginFormValues>
@@ -183,7 +184,7 @@ export default function LoginPage() {
             <LockOutlined /> 请妥善保管账号，离开前及时退出系统
           </p>
         </div>
-        <footer>© 2026 人脸通 · BS 管理平台</footer>
+        <footer>© 2026 {APP_BRAND_NAME}</footer>
       </section>
 
       <Modal

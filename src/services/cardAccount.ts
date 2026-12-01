@@ -9,6 +9,7 @@ import type {
   CardAccountRow,
   CardAccountTypeRow,
   CardAccountTypeSavePayload,
+  CardAccountTypeUsageOptions,
   CardAccountUpdatePayload,
   CardAlterRow,
   CardAvailability,
@@ -104,6 +105,11 @@ export function fetchAccountType(typeNo: string): Promise<CardAccountTypeRow> {
   return request<CardAccountTypeRow>({ url: `/card/account-types/${encodeURIComponent(typeNo)}`, method: 'get' });
 }
 
+/** 使用范围候选：ST_MOC（LH/SF）终端机、SF_Repast 餐别、ST_CardInfo 卡类型 */
+export function fetchAccountTypeUsageOptions(): Promise<CardAccountTypeUsageOptions> {
+  return request<CardAccountTypeUsageOptions>({ url: '/card/account-types/usage-options', method: 'get' });
+}
+
 export function createAccountType(data: CardAccountTypeSavePayload): Promise<{ typeNo: string }> {
   return request<{ typeNo: string }>({ url: '/card/account-types', method: 'post', data });
 }
@@ -181,6 +187,8 @@ export function fetchCloseRecords(params: {
   keyword?: string;
   from?: string;
   to?: string;
+  deptId?: number;
+  includeChildren?: boolean;
   page?: number;
   pageSize?: number;
 }): Promise<PagedResult<CardCloseRecordRow>> {
@@ -191,6 +199,69 @@ export function fetchCloseRecord(id: number): Promise<CardCloseRecordRow> {
   return request<CardCloseRecordRow>({ url: `/card/accounts/close-records/${id}`, method: 'get' });
 }
 
+/* ---------------- 导出 ---------------- */
+
+/** 从 Content-Disposition 里取文件名，取不到用兜底名 */
+function parseFileName(disposition: string, fallback: string): string {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (encoded?.[1]) return decodeURIComponent(encoded[1].replace(/"/g, ''));
+  const plain = /filename="?([^";]+)"?/i.exec(disposition);
+  return plain?.[1] ? decodeURIComponent(plain[1]) : fallback;
+}
+
+function saveBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/** 下载后端生成的 xlsx；后端返回 JSON 错误时抛出可读提示 */
+async function downloadFile(url: string, params: Record<string, unknown> | undefined, fallbackName: string) {
+  const response = await client.get(url, { params, responseType: 'blob' });
+  const blob = response.data as Blob;
+  if (blob.type && blob.type.includes('application/json')) {
+    const text = await blob.text();
+    let message = '导出失败，请稍后重试';
+    try {
+      const body = JSON.parse(text) as { message?: string };
+      if (body?.message) message = body.message;
+    } catch {
+      /* 忽略解析失败，使用兜底提示 */
+    }
+    throw new ApiError(message);
+  }
+  const disposition = String(response.headers['content-disposition'] ?? '');
+  saveBlob(blob, parseFileName(disposition, fallbackName));
+}
+
+/** 导出已开户账户 xlsx（含卡密码明文，供柜面核对） */
+export function exportAccounts(params: {
+  keyword?: string;
+  typeNo?: string;
+  cardState?: number;
+  deptId?: number;
+  includeChildren?: boolean;
+  includeDeleted?: boolean;
+}): Promise<void> {
+  return downloadFile('/card/accounts/export', { ...params }, '已开户账户.xlsx');
+}
+
+/** 按部门与销卡时间区间导出销卡记录 xlsx */
+export function exportCloseRecords(params: {
+  keyword?: string;
+  from?: string;
+  to?: string;
+  deptId?: number;
+  includeChildren?: boolean;
+}): Promise<void> {
+  return downloadFile('/card/accounts/close-records/export', { ...params }, '销卡记录.xlsx');
+}
+
 /* ---------------- 卡片状态 ---------------- */
 
 export function fetchCards(params: {
@@ -199,6 +270,8 @@ export function fetchCards(params: {
   typeNo?: string;
   deptId?: number;
   includeChildren?: boolean;
+  /** 人员范围：只按 ST_Person.Is_Del 判定，active=在册（默认）、deleted=已注销、all=全部 */
+  personScope?: 'active' | 'deleted' | 'all';
   from?: string;
   to?: string;
   page?: number;
@@ -209,10 +282,13 @@ export function fetchCards(params: {
 
 export function fetchLossList(params: {
   keyword?: string;
-  allStates?: boolean;
+  /** 卡状态收窄：0 正常、1 挂失、2 冻结；不传为全部 */
+  cardState?: number;
   typeNo?: string;
   deptId?: number;
   includeChildren?: boolean;
+  /** 人员范围：只按 ST_Person.Is_Del 判定，active=在册（默认）、deleted=已注销、all=全部 */
+  personScope?: 'active' | 'deleted' | 'all';
   from?: string;
   to?: string;
   page?: number;
@@ -261,6 +337,10 @@ export function fetchAlterRecords(params: {
   keyword?: string;
   from?: string;
   to?: string;
+  deptId?: number;
+  includeChildren?: boolean;
+  /** 人员范围：active=在册（默认）、deleted=已注销、all=全部，只按 ST_Person.Is_Del 判定 */
+  personScope?: 'active' | 'deleted' | 'all';
   page?: number;
   pageSize?: number;
 }): Promise<PagedResult<CardAlterRow>> {
@@ -328,6 +408,8 @@ export function searchPersonal(params: {
   deptId?: number;
   includeChildren?: boolean;
   cardState?: number;
+  /** 人员范围：active 在册（Is_Del=0）/ deleted 已注销（Is_Del=1）/ all 全部 */
+  personScope?: 'active' | 'deleted' | 'all';
   page?: number;
   pageSize?: number;
 }): Promise<PagedResult<CardPersonalRow>> {
@@ -349,6 +431,19 @@ export function fetchPersonalFlows(
   },
 ): Promise<CardFlowPage> {
   return request<CardFlowPage>({ url: `/card/personal/${personId}/flows`, method: 'get', params });
+}
+
+/** 按时间区间与流水类型导出统一流水 xlsx（上限 5000 条），口径与列表一致 */
+export function exportPersonalFlows(
+  personId: number,
+  params: { startTime?: string; endTime?: string; types?: string },
+  personNo?: string | null,
+): Promise<void> {
+  return download(
+    `/card/personal/${personId}/flows/export`,
+    { ...params },
+    `统一流水_${personNo ?? personId}.xlsx`,
+  );
 }
 
 export function changePersonalPassword(

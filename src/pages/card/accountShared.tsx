@@ -21,6 +21,36 @@ export function cardStateText(state?: number | null): string {
   return '未知';
 }
 
+/** 人员范围选项：冻结、挂失、换卡三个页面统一口径，只按 ST_Person.Is_Del 区分在册（0）与注销（1） */
+export const PERSON_SCOPE_OPTIONS = [
+  { value: 'active', label: '在册人员' },
+  { value: 'deleted', label: '已注销人员' },
+  { value: 'all', label: '全部人员' },
+];
+
+/**
+ * 卡状态标签：注销 / 销户 / 未开户优先展示。
+ * 口径只看 Is_Del；销户后 ST_Card 行被删除，cardState 为空，不能落到「未知」。
+ */
+export function cardStateTagOf(record: {
+  cardState?: number | null;
+  closed?: boolean | null;
+  personIsDel?: boolean | null;
+}) {
+  if (record.personIsDel) return <Tag color="default">已注销</Tag>;
+  if (record.closed) return <Tag color="default">已销户</Tag>;
+  if (record.cardState === null || record.cardState === undefined) return <Tag color="default">未开户</Tag>;
+  return cardStateTag(record.cardState);
+}
+
+/** 已注销 / 已销户 / 未开户人员没有可用实体卡，只能查看历史，不能办理冻结、解冻、换卡、挂失 */
+export function isCardReadOnly(record: {
+  closed?: boolean | null;
+  personIsDel?: boolean | null;
+}): boolean {
+  return Boolean(record.closed || record.personIsDel);
+}
+
 /** 金额展示：两位小数，空值按 0.00 */
 export function money(value?: number | null): string {
   const amount = typeof value === 'number' && Number.isFinite(value) ? value : 0;

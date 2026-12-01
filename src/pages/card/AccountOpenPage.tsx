@@ -19,13 +19,15 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { usePermission } from '@/hooks/usePermission';
 import { fetchCardDeptTree } from '@/services/card';
 import {
   checkCardAvailable,
   closeAccount,
+  exportAccounts,
+  exportCloseRecords,
   fetchAccounts,
   fetchCloseRecords,
   fetchOpenOptions,
@@ -40,7 +42,7 @@ import type {
   CardOpenOptions,
   CardRefundPreview,
 } from '@/types/cardAccount';
-import { CardDeptSearchRow, CardDeptTreePanel, formatDateTime } from './shared';
+import { CardDeptSearchRow, CardDeptTreePanel, filterCardDeptNodes, formatDateTime } from './shared';
 import { cardStateTag, money, newRequestNo } from './accountShared';
 
 interface OpenFormValues {
@@ -85,11 +87,16 @@ export default function AccountOpenPage() {
   const [deptLoading, setDeptLoading] = useState(false);
   const [deptKeyword, setDeptKeyword] = useState('');
   const [deptId, setDeptId] = useState<number | undefined>();
+  // 组织结构是否显示已停用（注销）部门，默认隐藏
+  const [showDisabled, setShowDisabled] = useState(false);
 
   const [tab, setTab] = useState<'unopened' | 'opened' | 'records'>('unopened');
   const [keyword, setKeyword] = useState('');
   const [cardState, setCardState] = useState<number | undefined>();
   const [typeNo, setTypeNo] = useState<string | undefined>();
+  // 销卡记录按销卡时间查询
+  const [delRange, setDelRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -110,6 +117,8 @@ export default function AccountOpenPage() {
   const [editTarget, setEditTarget] = useState<CardAccountRow | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editForm] = Form.useForm<UpdateFormValues>();
+  // 卡类变更时实时提示确认项
+  const editTypeNo = Form.useWatch('TypeNo', editForm);
 
   const [closeTarget, setCloseTarget] = useState<CardAccountRow | null>(null);
   const [closePreview, setClosePreview] = useState<CardRefundPreview | null>(null);
@@ -128,6 +137,17 @@ export default function AccountOpenPage() {
   useEffect(() => {
     loadDeptTree();
   }, [loadDeptTree]);
+
+  // 组织结构：默认隐藏已停用（注销）部门，可切换显示
+  const treeDeptNodes = useMemo(
+    () => (showDisabled ? deptNodes : deptNodes.filter((node) => node.isDel !== true)),
+    [deptNodes, showDisabled],
+  );
+  const disabledDeptCount = useMemo(() => deptNodes.filter((node) => node.isDel === true).length, [deptNodes]);
+  const matchedDeptCount = useMemo(
+    () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
+    [treeDeptNodes, deptKeyword],
+  );
 
   const loadRows = useCallback(() => {
     if (tab === 'records') return;
@@ -160,7 +180,16 @@ export default function AccountOpenPage() {
 
   const loadRecords = useCallback(() => {
     setRecordLoading(true);
-    fetchCloseRecords({ keyword: keyword.trim() || undefined, page, pageSize })
+    fetchCloseRecords({
+      keyword: keyword.trim() || undefined,
+      from: delRange?.[0] ? delRange[0].format('YYYY-MM-DD') : undefined,
+      to: delRange?.[1] ? delRange[1].format('YYYY-MM-DD') : undefined,
+      // 销卡记录同样按左侧组织结构过滤，选中上级部门时包含下级
+      deptId,
+      includeChildren: true,
+      page,
+      pageSize,
+    })
       .then((result) => {
         setRecords(result.items);
         setRecordTotal(result.total);
@@ -171,11 +200,40 @@ export default function AccountOpenPage() {
         message.error(error instanceof Error ? error.message : '读取销卡记录失败');
       })
       .finally(() => setRecordLoading(false));
-  }, [keyword, page, pageSize, message]);
+  }, [keyword, page, pageSize, delRange, deptId, message]);
 
   useEffect(() => {
     if (tab === 'records') loadRecords();
   }, [tab, loadRecords]);
+
+  /** 导出当前页签的查询结果（已开户账户 / 销卡记录） */
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      if (tab === 'records') {
+        await exportCloseRecords({
+          keyword: keyword.trim() || undefined,
+          from: delRange?.[0] ? delRange[0].format('YYYY-MM-DD') : undefined,
+          to: delRange?.[1] ? delRange[1].format('YYYY-MM-DD') : undefined,
+          deptId,
+          includeChildren: true,
+        });
+      } else {
+        await exportAccounts({
+          keyword: keyword.trim() || undefined,
+          deptId,
+          includeChildren: true,
+          typeNo,
+          cardState,
+        });
+      }
+      message.success('导出已开始，请稍候查看下载文件');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const cardTypes = options?.items ?? [];
 
@@ -235,11 +293,13 @@ export default function AccountOpenPage() {
         PersonId: openTarget.personId,
         TypeNo: values.TypeNo,
         CardNo: values.CardNo?.trim() || undefined,
-        CardSn: values.CardSn?.trim() || undefined,
+        // 卡序列号只对 IC 卡启用；非 IC 卡即使表单残留数值也不提交
+        CardSn: options?.isIcCard ? values.CardSn?.trim() || undefined : undefined,
         Password: values.Password?.trim() || undefined,
         ValidDate: values.ValidDate ? values.ValidDate.format('YYYY-MM-DD') : undefined,
         MainFund: values.MainFund ?? 0,
-        SmallFund: values.SmallFund ?? 0,
+        // 小账户只存在于 IC 卡；非 IC 卡即使表单残留数值也不提交
+        SmallFund: options?.isIcCard ? values.SmallFund ?? 0 : 0,
         ConfirmBlacklist: values.ConfirmBlacklist === true,
         Remark: values.Remark?.trim() || undefined,
         RequestNo: newRequestNo(),
@@ -254,13 +314,22 @@ export default function AccountOpenPage() {
     }
   };
 
-  const openEditModal = (record: CardAccountRow) => {
+  const openEditModal = async (record: CardAccountRow) => {
     setEditTarget(record);
     editForm.resetFields();
+    // 「卡类」下拉依赖 open-options，未加载过时先取一次，
+    // 否则卡类与有效期会因为选项为空、值未回填而显示不出来
+    if (!options) {
+      try {
+        setOptions(await fetchOpenOptions());
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : '读取卡类失败');
+      }
+    }
     editForm.setFieldsValue({
       TypeNo: record.typeNo ?? '',
       ValidDate: record.validDate ? dayjs(record.validDate) : null,
-      Password: '',
+      Password: record.cardPassword ?? '',
       ConfirmTypeChange: false,
     });
   };
@@ -306,7 +375,8 @@ export default function AccountOpenPage() {
       setClosePreview(preview);
       closeForm.setFieldsValue({
         RefundFund: preview.refundFund,
-        ReadCardBalance: preview.icBalance > 0 ? preview.icBalance : undefined,
+        // 读卡余额只对 IC 卡有意义，非 IC 卡不预填
+        ReadCardBalance: preview.isIcCard && preview.icBalance > 0 ? preview.icBalance : undefined,
       });
     } catch (error) {
       message.error(error instanceof Error ? error.message : '读取退款试算失败');
@@ -322,7 +392,8 @@ export default function AccountOpenPage() {
     try {
       const result = await closeAccount(closeTarget.personId, {
         RefundFund: values.RefundFund ?? 0,
-        ReadCardBalance: values.ReadCardBalance,
+        // 非 IC 卡不提交读卡余额，后端也只在 IC 卡时采信该值
+        ReadCardBalance: closePreview?.isIcCard ? values.ReadCardBalance : undefined,
         RefundMode: values.RefundMode,
         VoucherNo: values.VoucherNo?.trim(),
         DeletePerson: values.DeletePerson === true,
@@ -420,6 +491,15 @@ export default function AccountOpenPage() {
         render: (value: number | null) => money(value),
       },
       {
+        // 开户时间取 ST_Card.Card_NewDate
+        title: '开户时间',
+        dataIndex: 'newDate',
+        key: 'newDate',
+        width: 150,
+        render: (value: string | null) => formatDateTime(value),
+      },
+      {
+        // 有效期取 ST_Card.Card_ValidDate
         title: '有效期',
         dataIndex: 'validDate',
         key: 'validDate',
@@ -427,11 +507,19 @@ export default function AccountOpenPage() {
         render: (value: string | null) => (value ? value.slice(0, 10) : '长期'),
       },
       {
+        // 密码取 ST_Card.Card_Password（CS 后台 EncryptStr 密文，后端已解密）
         title: '密码',
-        dataIndex: 'pwdConfigured',
-        key: 'pwdConfigured',
-        width: 80,
-        render: (value: number) => (value === 1 ? <Tag color="green">已设</Tag> : <Tag>未设</Tag>),
+        dataIndex: 'cardPassword',
+        key: 'cardPassword',
+        width: 120,
+        render: (value: string | null) =>
+          value ? (
+            <Tooltip title="来源 ST_Card.Card_Password（已按 EncryptStr 算法解密）">
+              <span style={{ fontFamily: 'Consolas, monospace' }}>{value}</span>
+            </Tooltip>
+          ) : (
+            <Tag>未设</Tag>
+          ),
       },
       {
         title: '操作',
@@ -441,7 +529,7 @@ export default function AccountOpenPage() {
         render: (_, record) => (
           <Space size="small">
             {has('card:accountOpen:update') && (
-              <Button type="link" size="small" onClick={() => openEditModal(record)}>
+              <Button type="link" size="small" onClick={() => void openEditModal(record)}>
                 改卡
               </Button>
             )}
@@ -460,6 +548,7 @@ export default function AccountOpenPage() {
     { title: '销卡时间', dataIndex: 'delDate', key: 'delDate', width: 150, render: (value: string | null) => formatDateTime(value) },
     { title: '人员编号', dataIndex: 'personNo', key: 'personNo', width: 110 },
     { title: '姓名', dataIndex: 'personName', key: 'personName', width: 100 },
+    { title: '部门', dataIndex: 'deptName', key: 'deptName', width: 160, render: (value: string | null) => value || '-' },
     { title: '卡号', dataIndex: 'cardNo', key: 'cardNo', width: 130 },
     { title: '开户时间', dataIndex: 'newDate', key: 'newDate', width: 150, render: (value: string | null) => formatDateTime(value) },
     { title: '押金退还', dataIndex: 'backForegift', key: 'backForegift', width: 100, align: 'right', render: (value: number | null) => money(value) },
@@ -483,9 +572,15 @@ export default function AccountOpenPage() {
             </Button>
           }
         >
-          <CardDeptSearchRow keyword={deptKeyword} onKeywordChange={setDeptKeyword} />
+          <CardDeptSearchRow
+            keyword={deptKeyword}
+            onKeywordChange={setDeptKeyword}
+            showDisabled={showDisabled}
+            disabledCount={disabledDeptCount}
+            onToggleDisabled={() => setShowDisabled((prev) => !prev)}
+          />
           <CardDeptTreePanel
-            nodes={deptNodes}
+            nodes={treeDeptNodes}
             loading={deptLoading}
             selectedKey={deptId}
             keyword={deptKeyword}
@@ -495,7 +590,13 @@ export default function AccountOpenPage() {
             }}
           />
           <div className="card-tree-footer">
-            <span className="card-muted">{deptId ? '已选部门，含下级' : '全部部门'}</span>
+            <span className="card-muted">
+              {deptKeyword.trim()
+                ? `匹配 ${matchedDeptCount} 个部门`
+                : showDisabled && disabledDeptCount > 0
+                  ? `共 ${treeDeptNodes.length} 个部门（含 ${disabledDeptCount} 个停用）`
+                  : `共 ${treeDeptNodes.length} 个部门${disabledDeptCount > 0 ? `，已隐藏 ${disabledDeptCount} 个停用` : ''}`}
+            </span>
             <Button size="small" type="link" disabled={!deptId} onClick={() => setDeptId(undefined)}>
               清除
             </Button>
@@ -553,6 +654,23 @@ export default function AccountOpenPage() {
               />
             </>
           ) : null}
+          {tab === 'records' ? (
+            <DatePicker.RangePicker
+              allowEmpty={[true, true]}
+              style={{ width: 260 }}
+              placeholder={['销卡开始日期', '销卡结束日期']}
+              value={delRange}
+              onChange={(value) => {
+                setPage(1);
+                setDelRange(value);
+              }}
+            />
+          ) : null}
+          {tab !== 'unopened' ? (
+            <Button loading={exporting} icon={<DownloadOutlined />} onClick={() => void handleExport()}>
+              导出
+            </Button>
+          ) : null}
           <Button icon={<ReloadOutlined />} onClick={() => (tab === 'records' ? loadRecords() : loadRows())}>
             刷新
           </Button>
@@ -575,7 +693,7 @@ export default function AccountOpenPage() {
                   loading={loading}
                   columns={columns}
                   dataSource={rows}
-                  scroll={{ x: 760 }}
+                  scroll={{ x: 'max-content' }}
                   pagination={{
                     current: page,
                     pageSize,
@@ -601,7 +719,7 @@ export default function AccountOpenPage() {
                   loading={loading}
                   columns={columns}
                   dataSource={rows}
-                  scroll={{ x: 1400 }}
+                  scroll={{ x: 'max-content' }}
                   pagination={{
                     current: page,
                     pageSize,
@@ -627,7 +745,7 @@ export default function AccountOpenPage() {
                   loading={recordLoading}
                   columns={recordColumns}
                   dataSource={records}
-                  scroll={{ x: 1240 }}
+                  scroll={{ x: 'max-content' }}
                   pagination={{
                     current: page,
                     pageSize,
@@ -656,9 +774,10 @@ export default function AccountOpenPage() {
         onCancel={() => setOpenTarget(null)}
         okText="确认开户"
         width={720}
-        destroyOnClose
+        forceRender
+        maskClosable={false}
       >
-        <Form form={openForm} layout="vertical" preserve={false}>
+        <Form form={openForm} layout="vertical">
           <div className="card-form-grid">
             <Form.Item name="TypeNo" label="卡类" rules={[{ required: true, message: '请选择卡类' }]}>
               <Select
@@ -690,20 +809,46 @@ export default function AccountOpenPage() {
                 }}
               />
             </Form.Item>
-            <Form.Item name="CardSn" label="卡序列号">
-              <Input maxLength={12} placeholder="读卡器读取的物理序列号" />
+            <Form.Item
+              name="CardSn"
+              label="卡序列号"
+              extra={
+                options?.isIcCard
+                  ? '仅 IC 卡需要录入，最长 12 位，写入 ST_Person.Card_SN'
+                  : `账户信息登记的卡类型为「${options?.cardType || '未设置'}」，不是 IC 卡，不启用卡序列号`
+              }
+            >
+              <Input maxLength={12} disabled={!options?.isIcCard} placeholder="仅 IC 卡可填" />
             </Form.Item>
-            <Form.Item name="Password" label="卡密码" extra="留空表示开户后不设密码">
+            <Form.Item name="Password" label="卡密码" extra="留空表示开户后不设密码；按 CS EncryptStr 加密存入 Card_Password">
               <Input.Password maxLength={20} autoComplete="new-password" />
             </Form.Item>
-            <Form.Item name="ValidDate" label="有效期">
+            <Form.Item name="ValidDate" label="有效期" extra="默认取卡类的有效天数，可手工调整">
               <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" />
             </Form.Item>
-            <Form.Item name="MainFund" label="开户充值（主账户）">
+            <Form.Item
+              name="MainFund"
+              label="开户充值（主账户）"
+              extra="充值流水 ST_SupplyFund.Card_Balance 记充值前余额（开户时为 0）"
+            >
               <InputNumber min={0} max={99999999} precision={2} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="SmallFund" label="小账户初始金额">
-              <InputNumber min={0} max={99999999} precision={2} style={{ width: '100%' }} />
+            <Form.Item
+              name="SmallFund"
+              label="小账户初始金额"
+              extra={
+                options?.isIcCard
+                  ? '仅 IC 卡可转入小账户（电子钱包）'
+                  : `账户信息登记的卡类型为「${options?.cardType || '未设置'}」，不是 IC 卡，不支持小账户`
+              }
+            >
+              <InputNumber
+                min={0}
+                max={99999999}
+                precision={2}
+                style={{ width: '100%' }}
+                disabled={!options?.isIcCard}
+              />
             </Form.Item>
             <Form.Item name="Remark" label="备注">
               <Input maxLength={50} />
@@ -724,7 +869,8 @@ export default function AccountOpenPage() {
         confirmLoading={editSaving}
         onCancel={() => setEditTarget(null)}
         okText="保存"
-        destroyOnClose
+        forceRender
+        maskClosable={false}
       >
         <Alert
           style={{ marginBottom: 12 }}
@@ -733,24 +879,33 @@ export default function AccountOpenPage() {
           message="卡号变更请走「换卡与补卡」"
           description="本页只改卡类、有效期与密码；卡号与余额变更需在换卡、开户充值中处理。"
         />
-        <Form form={editForm} layout="vertical" preserve={false}>
-          <Form.Item name="TypeNo" label="卡类" rules={[{ required: true, message: '请选择卡类' }]}>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              options={cardTypes.map((item) => ({
-                value: item.typeNo,
-                label: `${item.typeNo} ${item.typeName ?? ''}`,
-              }))}
-            />
-          </Form.Item>
-          <Form.Item name="ValidDate" label="有效期">
-            <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" />
-          </Form.Item>
-          <Form.Item name="Password" label="新卡密码" extra="留空表示不修改">
+        <Form form={editForm} layout="vertical">
+          <div className="card-form-grid">
+            <Form.Item name="TypeNo" label="卡类" rules={[{ required: true, message: '请选择卡类' }]}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={cardTypes.map((item) => ({
+                  value: item.typeNo,
+                  label: `${item.typeNo} ${item.typeName ?? ''}（有效期 ${item.validity ?? 0} 天）`,
+                }))}
+                onChange={(value) => {
+                  // 换卡类时按新卡类的有效天数重算有效期，与原卡类一致时保留原值
+                  const type = cardTypes.find((item) => item.typeNo === value);
+                  if (type && value !== editTarget?.typeNo) {
+                    editForm.setFieldValue('ValidDate', dayjs().add(type.validity ?? 365, 'day'));
+                  }
+                }}
+              />
+            </Form.Item>
+            <Form.Item name="ValidDate" label="有效期" extra="默认沿用原卡有效期">
+              <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" />
+            </Form.Item>
+          </div>
+          <Form.Item name="Password" label="卡密码" extra="已带出 Card_Password 解密后的当前密码，留空表示不修改">
             <Input.Password maxLength={20} autoComplete="new-password" />
           </Form.Item>
-          {editTarget && editForm.getFieldValue('TypeNo') !== editTarget.typeNo ? (
+          {editTarget && editTypeNo !== editTarget.typeNo ? (
             <Form.Item name="ConfirmTypeChange" valuePropName="checked">
               <Checkbox>确认变更卡类（消费折扣、限额将按新卡类执行）</Checkbox>
             </Form.Item>
@@ -768,7 +923,8 @@ export default function AccountOpenPage() {
         okText="确认销户"
         okButtonProps={{ danger: true, disabled: !has('card:accountOpen:closeConfirm') }}
         width={760}
-        destroyOnClose
+        forceRender
+        maskClosable={false}
       >
         {!has('card:accountOpen:closeConfirm') ? (
           <Alert
@@ -798,21 +954,36 @@ export default function AccountOpenPage() {
             <Descriptions.Item label="押金">¥{money(closePreview.foregift)}</Descriptions.Item>
             <Descriptions.Item label="主账户">¥{money(closePreview.balance)}</Descriptions.Item>
             <Descriptions.Item label="小账户">¥{money(closePreview.smallBalance)}</Descriptions.Item>
-            <Descriptions.Item label="卡内余额（IC）">¥{money(closePreview.icBalance)}</Descriptions.Item>
+            {closePreview.isIcCard ? (
+              <Descriptions.Item label="卡内余额（IC）">¥{money(closePreview.icBalance)}</Descriptions.Item>
+            ) : null}
             <Descriptions.Item label="卡费（不退）">
               <Tooltip title={closePreview.chargeNote ?? '卡费只登记不退还'}>¥{money(closePreview.charge)}</Tooltip>
             </Descriptions.Item>
             <Descriptions.Item label="应退合计">¥{money(closePreview.refundFund)}</Descriptions.Item>
-            <Descriptions.Item label="补贴余额">¥{money(closePreview.subsidyFund)}</Descriptions.Item>
           </Descriptions>
         ) : null}
-        <Form form={closeForm} layout="vertical" preserve={false}>
+        <Form form={closeForm} layout="vertical">
           <div className="card-form-grid">
             <Form.Item name="RefundFund" label="实退金额" rules={[{ required: true, message: '请填写实退金额' }]}>
               <InputNumber min={0} max={99999999} precision={2} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="ReadCardBalance" label="读卡余额" extra="IC 卡以读卡值为准，差额写入 Back_Fund">
-              <InputNumber min={0} max={99999999} precision={2} style={{ width: '100%' }} />
+            <Form.Item
+              name="ReadCardBalance"
+              label="读卡余额"
+              extra={
+                closePreview?.isIcCard
+                  ? 'IC 卡以读卡值为准，差额写入 Back_Fund'
+                  : `账户信息登记的卡类型为「${closePreview?.cardType || '未设置'}」，不是 IC 卡，不启用读卡余额`
+              }
+            >
+              <InputNumber
+                min={0}
+                max={99999999}
+                precision={2}
+                style={{ width: '100%' }}
+                disabled={!closePreview?.isIcCard}
+              />
             </Form.Item>
             <Form.Item name="RefundMode" label="退款方式" rules={[{ required: true, message: '请选择退款方式' }]}>
               <Select

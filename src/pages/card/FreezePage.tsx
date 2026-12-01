@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
@@ -18,6 +18,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined, SearchOutlined, StopOutlined } from '@ant-design/icons';
 import { usePermission } from '@/hooks/usePermission';
+import { fetchCardDeptTree } from '@/services/card';
 import {
   fetchCards,
   fetchLockHistory,
@@ -26,8 +27,17 @@ import {
   unfreezeCard,
 } from '@/services/cardAccount';
 import type { CardCardRow, CardLockHistory } from '@/types/cardAccount';
-import { formatDateTime } from './shared';
-import { FREEZE_REASONS, cardStateTag, money, newRequestNo, opTypeText } from './accountShared';
+import type { CardDeptNode } from '@/types/card';
+import { CardDeptSearchRow, CardDeptTreePanel, filterCardDeptNodes, formatDateTime } from './shared';
+import {
+  FREEZE_REASONS,
+  PERSON_SCOPE_OPTIONS,
+  cardStateTagOf,
+  isCardReadOnly,
+  money,
+  newRequestNo,
+  opTypeText,
+} from './accountShared';
 
 interface FreezeFormValues {
   ReasonText: string;
@@ -38,16 +48,24 @@ interface FreezeFormValues {
 /**
  * 账户冻结与解冻：状态机 0 →(冻结) 2 →(解冻) 0。
  * 挂失卡禁止直接冻结（BS 口径收紧），冻结与解冻都写 ST_LockCard / ST_UnLockCard 并记 BS_CardLog。
+ * 在册 / 注销只按 ST_Person.Is_Del 判定；已注销、已销户、未开户人员没有可用卡，操作按钮全部禁用。
  */
 export default function FreezePage() {
   const { message } = App.useApp();
   const { has } = usePermission();
+
+  const [deptNodes, setDeptNodes] = useState<CardDeptNode[]>([]);
+  const [deptLoading, setDeptLoading] = useState(false);
+  const [deptKeyword, setDeptKeyword] = useState('');
+  const [deptId, setDeptId] = useState<number | undefined>();
+  const [showDisabled, setShowDisabled] = useState(false);
 
   const [rows, setRows] = useState<CardCardRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [cardState, setCardState] = useState<number | undefined>(0);
+  const [personScope, setPersonScope] = useState<'active' | 'deleted' | 'all'>('active');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<number[]>([]);
@@ -66,11 +84,37 @@ export default function FreezePage() {
   const [history, setHistory] = useState<CardLockHistory | null>(null);
   const [historyTitle, setHistoryTitle] = useState('');
 
+  const loadDeptTree = useCallback(() => {
+    setDeptLoading(true);
+    fetchCardDeptTree(true)
+      .then(setDeptNodes)
+      .catch(() => setDeptNodes([]))
+      .finally(() => setDeptLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadDeptTree();
+  }, [loadDeptTree]);
+
+  const treeDeptNodes = useMemo(
+    () => (showDisabled ? deptNodes : deptNodes.filter((node) => node.isDel !== true)),
+    [deptNodes, showDisabled],
+  );
+  const disabledDeptCount = useMemo(() => deptNodes.filter((node) => node.isDel === true).length, [deptNodes]);
+  const matchedDeptCount = useMemo(
+    () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
+    [treeDeptNodes, deptKeyword],
+  );
+
   const load = useCallback(() => {
     setLoading(true);
     fetchCards({
       keyword: keyword.trim() || undefined,
-      cardState,
+      // 注销口径下不按当前卡状态过滤：注销人员可能已无卡状态
+      cardState: personScope === 'active' ? cardState : undefined,
+      deptId,
+      includeChildren: true,
+      personScope,
       page,
       pageSize,
     })
@@ -84,7 +128,7 @@ export default function FreezePage() {
         message.error(error instanceof Error ? error.message : '读取卡片列表失败');
       })
       .finally(() => setLoading(false));
-  }, [keyword, cardState, page, pageSize, message]);
+  }, [keyword, cardState, deptId, personScope, page, pageSize, message]);
 
   useEffect(() => {
     load();
@@ -204,7 +248,7 @@ export default function FreezePage() {
       width: 150,
       render: (_, record) => (record.typeNo ? `${record.typeNo} ${record.typeName ?? ''}` : '-'),
     },
-    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTag(record.cardState) },
+    { title: '状态', key: 'cardState', width: 90, render: (_, record) => cardStateTagOf(record) },
     {
       title: '主账户',
       dataIndex: 'balance',
@@ -212,6 +256,13 @@ export default function FreezePage() {
       width: 100,
       align: 'right',
       render: (value: number | null) => money(value),
+    },
+    {
+      title: '销户时间',
+      dataIndex: 'closeDate',
+      key: 'closeDate',
+      width: 150,
+      render: (value: string | null) => formatDateTime(value),
     },
     {
       title: '冻结原因',
@@ -245,8 +296,14 @@ export default function FreezePage() {
               type="link"
               size="small"
               danger
-              disabled={record.cardState !== 0}
-              title={record.cardState !== 0 ? '只有正常状态可以冻结' : undefined}
+              disabled={isCardReadOnly(record) || record.cardState !== 0}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理冻结'
+                  : record.cardState !== 0
+                    ? '只有正常状态可以冻结'
+                    : undefined
+              }
               onClick={() => openFreeze(record)}
             >
               冻结
@@ -256,8 +313,14 @@ export default function FreezePage() {
             <Button
               type="link"
               size="small"
-              disabled={record.cardState !== 2}
-              title={record.cardState !== 2 ? '只有冻结状态可以解冻' : undefined}
+              disabled={isCardReadOnly(record) || record.cardState !== 2}
+              title={
+                isCardReadOnly(record)
+                  ? '该人员当前没有可用卡（已注销 / 已销户 / 未开户），不能办理解冻'
+                  : record.cardState !== 2
+                    ? '只有冻结状态可以解冻'
+                    : undefined
+              }
               onClick={() => openUnfreeze(record)}
             >
               解冻
@@ -272,7 +335,50 @@ export default function FreezePage() {
   ];
 
   return (
-    <div className="system-page system-page-single">
+    <div className="system-page">
+      <aside>
+        <Card
+          size="small"
+          className="system-context-card"
+          title="组织结构"
+          extra={
+            <Button size="small" type="text" icon={<ReloadOutlined />} onClick={loadDeptTree}>
+              刷新
+            </Button>
+          }
+        >
+          <CardDeptSearchRow
+            keyword={deptKeyword}
+            onKeywordChange={setDeptKeyword}
+            showDisabled={showDisabled}
+            disabledCount={disabledDeptCount}
+            onToggleDisabled={() => setShowDisabled((prev) => !prev)}
+          />
+          <CardDeptTreePanel
+            nodes={treeDeptNodes}
+            loading={deptLoading}
+            selectedKey={deptId}
+            keyword={deptKeyword}
+            onSelect={(value) => {
+              setPage(1);
+              setDeptId(value);
+            }}
+          />
+          <div className="card-tree-footer">
+            <span className="card-muted">
+              {deptKeyword.trim()
+                ? `匹配 ${matchedDeptCount} 个部门`
+                : showDisabled && disabledDeptCount > 0
+                  ? `共 ${treeDeptNodes.length} 个部门（含 ${disabledDeptCount} 个停用）`
+                  : `共 ${treeDeptNodes.length} 个部门${disabledDeptCount > 0 ? `，已隐藏 ${disabledDeptCount} 个停用` : ''}`}
+            </span>
+            <Button size="small" type="link" disabled={!deptId} onClick={() => setDeptId(undefined)}>
+              清除
+            </Button>
+          </div>
+        </Card>
+      </aside>
+
       <section className="system-workspace">
         <div className="system-toolbar">
           <Input
@@ -287,20 +393,32 @@ export default function FreezePage() {
             }}
           />
           <Select
-            allowClear
             style={{ width: 140 }}
-            placeholder="全部状态"
-            value={cardState}
+            value={personScope}
             onChange={(value) => {
               setPage(1);
-              setCardState(value);
+              setSelected([]);
+              setPersonScope(value);
             }}
-            options={[
-              { value: 0, label: '正常' },
-              { value: 1, label: '挂失' },
-              { value: 2, label: '冻结' },
-            ]}
+            options={PERSON_SCOPE_OPTIONS}
           />
+          {personScope === 'active' ? (
+            <Select
+              allowClear
+              style={{ width: 140 }}
+              placeholder="全部状态"
+              value={cardState}
+              onChange={(value) => {
+                setPage(1);
+                setCardState(value);
+              }}
+              options={[
+                { value: 0, label: '正常' },
+                { value: 1, label: '挂失' },
+                { value: 2, label: '冻结' },
+              ]}
+            />
+          ) : null}
           <Space wrap>
             {has('card:freeze:freeze') && (
               <Button
@@ -320,7 +438,11 @@ export default function FreezePage() {
               刷新
             </Button>
           </Space>
-          <span className="card-muted">挂失卡请先在「卡挂失与解挂」解挂，再办理冻结</span>
+          <span className="card-muted">
+            {personScope === 'active'
+              ? '挂失卡请先在「卡挂失与解挂」解挂，再办理冻结'
+              : '已注销 / 已销户 / 未开户人员没有可用卡，只能查看历史记录，不能办理冻结与解冻'}
+          </span>
         </div>
 
         <Table
@@ -333,7 +455,9 @@ export default function FreezePage() {
           rowSelection={{
             selectedRowKeys: selected,
             onChange: (keys) => setSelected(keys as number[]),
-            getCheckboxProps: (record) => ({ disabled: record.cardState !== 0 }),
+            getCheckboxProps: (record) => ({
+              disabled: isCardReadOnly(record) || record.cardState !== 0,
+            }),
           }}
           pagination={{
             current: page,

@@ -30,6 +30,7 @@ import {
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import { usePermission } from '@/hooks/usePermission';
+import { ColumnSettingButton, toColumnOptions, useColumnSetting } from '@/components/ColumnSetting';
 import { fetchSubsystems } from '@/services/system';
 import type { Subsystem } from '@/types/system';
 import {
@@ -438,15 +439,20 @@ export default function PersonPage() {
     }
   };
 
-  const columns: ColumnsType<CardPerson> = [
+  // 列表列显示/隐藏（存 localStorage，下次进入保持）
+  const columnSetting = useColumnSetting('psnmgr.table.card.person.columns');
+
+  const allColumns: ColumnsType<CardPerson> = [
     {
       title: '照片',
       key: 'photo',
       width: 72,
+      // 前几列固定，横向滚动时始终可见
+      fixed: 'left',
       render: (_, record) => <FaceThumb personId={record.personId} hasPhoto={record.hasPhoto} size={44} />,
     },
-    { title: '人员编号', dataIndex: 'personNo', key: 'personNo', width: 110 },
-    { title: '姓名', dataIndex: 'personName', key: 'personName', width: 100 },
+    { title: '人员编号', dataIndex: 'personNo', key: 'personNo', width: 110, fixed: 'left' },
+    { title: '姓名', dataIndex: 'personName', key: 'personName', width: 100, fixed: 'left' },
     {
       title: '性别',
       dataIndex: 'sex',
@@ -475,6 +481,112 @@ export default function PersonPage() {
       render: (value: string | null) => (value ? value : <span className="card-muted">未发卡</span>),
     },
     { title: '手机', dataIndex: 'mobile', key: 'mobile', width: 130, render: (value: string | null) => value || '-' },
+    {
+      title: '出生日期',
+      dataIndex: 'birthday',
+      key: 'birthday',
+      width: 120,
+      render: (value: string | null) => (value ? String(value).slice(0, 10) : '-'),
+    },
+    {
+      title: '身份证号',
+      dataIndex: 'idNumber',
+      key: 'idNumber',
+      width: 180,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '民族',
+      key: 'nationality',
+      width: 90,
+      render: (_, record) => record.nationalityName ?? record.nationality ?? '-',
+    },
+    {
+      title: '职务',
+      key: 'duty',
+      width: 110,
+      render: (_, record) => record.dutyName ?? record.duty ?? '-',
+    },
+    { title: '职称', dataIndex: 'title', key: 'title', width: 110, render: (value: string | null) => value || '-' },
+    {
+      title: '证件名称',
+      dataIndex: 'certName',
+      key: 'certName',
+      width: 110,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '证件号码',
+      dataIndex: 'certCode',
+      key: 'certCode',
+      width: 180,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '婚姻状况',
+      dataIndex: 'isMarry',
+      key: 'isMarry',
+      width: 100,
+      render: (value: boolean | null) => (value === true ? '已婚' : value === false ? '未婚' : '-'),
+    },
+    {
+      title: '籍贯',
+      dataIndex: 'nativePlace',
+      key: 'nativePlace',
+      width: 130,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '参加工作时间',
+      dataIndex: 'onWorkDate',
+      key: 'onWorkDate',
+      width: 130,
+      render: (value: string | null) => (value ? String(value).slice(0, 10) : '-'),
+    },
+    {
+      title: '离职时间',
+      dataIndex: 'offWorkDate',
+      key: 'offWorkDate',
+      width: 120,
+      render: (value: string | null) => (value ? String(value).slice(0, 10) : '-'),
+    },
+    {
+      title: '户籍地址',
+      dataIndex: 'residence',
+      key: 'residence',
+      width: 200,
+      ellipsis: true,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '现住址',
+      dataIndex: 'address',
+      key: 'address',
+      width: 200,
+      ellipsis: true,
+      render: (value: string | null) => value || '-',
+    },
+    {
+      title: '可用子系统',
+      dataIndex: 'systems',
+      key: 'systems',
+      width: 160,
+      render: (value: string | null) =>
+        value
+          ? value
+              .split(',')
+              .filter(Boolean)
+              .map((system) => <Tag key={system}>{system}</Tag>)
+          : '-',
+    },
+    {
+      title: '备注',
+      dataIndex: 'remark',
+      key: 'remark',
+      width: 180,
+      ellipsis: true,
+      render: (value: string | null) => value || '-',
+    },
     {
       title: '状态',
       key: 'status',
@@ -524,6 +636,13 @@ export default function PersonPage() {
       ),
     },
   ];
+
+  const columnOptions = toColumnOptions(allColumns);
+
+  // 操作列固定显示，其余列按「列设置」过滤
+  const columns = allColumns.filter(
+    (column) => column.key === 'actions' || !columnSetting.hiddenKeys.includes(String(column.key)),
+  );
 
   return (
     <div className="system-page">
@@ -657,6 +776,13 @@ export default function PersonPage() {
             />
           </span>
           <span style={{ flex: 1 }} />
+          <ColumnSettingButton
+            options={columnOptions}
+            hiddenKeys={columnSetting.hiddenKeys}
+            onChange={columnSetting.setHiddenKeys}
+            onShowAll={columnSetting.showAll}
+            onReset={columnSetting.reset}
+          />
           <Button icon={<ReloadOutlined />} onClick={loadList}>
             刷新
           </Button>
@@ -683,11 +809,13 @@ export default function PersonPage() {
           loading={loading}
           columns={columns}
           dataSource={rows}
-          scroll={{ x: 1280 }}
+          scroll={{ x: 'max-content' }}
           rowSelection={{
             selectedRowKeys: selectedIds,
             onChange: (keys) => setSelectedIds(keys as number[]),
             getCheckboxProps: (record) => ({ disabled: record.isDel }),
+            // 勾选列随固定列一起固定在左侧
+            fixed: true,
           }}
           pagination={{
             current: page,

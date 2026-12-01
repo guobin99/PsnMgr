@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Drawer, Layout } from 'antd';
 import { Outlet } from 'react-router-dom';
+import { APP_FULL_NAME } from '@/config/app';
 import { STORAGE_KEYS, readStorage, writeStorage } from '@/utils/storage';
 import BrandLogo from './components/BrandLogo';
 import HeaderBar from './components/HeaderBar';
@@ -79,7 +80,7 @@ export default function AdminLayout() {
           <Outlet />
         </Content>
         <footer className="admin-footer">
-          <span>人脸通 BS 一体化管理平台</span>
+          <span>{APP_FULL_NAME}</span>
           <span>数据同源 · CS / BS 平滑共存</span>
         </footer>
       </Layout>
