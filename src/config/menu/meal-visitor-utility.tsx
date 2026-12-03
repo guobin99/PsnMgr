@@ -98,13 +98,13 @@ export const utilityDomain: DomainSeed = {
   key: 'utility',
   label: '水控/巡更',
   permission: 'utility:view',
-  description: '水控卡类与终端管理、采集汇总，巡更点位线路、计划与记录',
+  description: '水控帐户类别与终端管理、采集汇总，巡更点位线路、计划与记录',
   groups: [
     {
       key: 'utility-water-group',
       label: '水控管理',
       items: [
-        ['卡类设置', '/utility/water/card-type', 'utility:water:cardType'],
+        ['帐户类别设置', '/utility/water/card-type', 'utility:water:cardType'],
         ['终端机设置', '/utility/water/terminal', 'utility:water:terminal'],
         ['消费场合设置', '/utility/water/area', 'utility:water:area'],
         ['水控补贴机', '/utility/water/subsidy', 'utility:water:subsidy'],
