@@ -11,6 +11,8 @@ export interface NavNode {
   icon?: ReactNode;
   /** 叶子为页面级权限码，业务域为域级权限码，分组不设权限码 */
   permission?: string;
+  /** 所属模块键；buildDomain 会给业务域和全部叶子写入，报表叶子可用路径覆盖 */
+  moduleKey?: string;
   /** 功能说明，用于占位页与菜单提示 */
   description?: string;
   children?: NavNode[];

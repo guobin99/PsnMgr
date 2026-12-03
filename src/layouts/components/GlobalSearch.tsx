@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Input, Modal } from 'antd';
 import { AppstoreOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
-import { buildMenuSearchIndex, filterMenuByPermission, navigation } from '@/config/menu';
+import { buildMenuSearchIndex, filterMenuByModule, filterMenuByPermission, navigation } from '@/config/menu';
 import { useAuth } from '@/store/auth';
+import { useModules } from '@/store/modules';
 
 interface GlobalSearchProps {
   open: boolean;
@@ -14,11 +15,12 @@ interface GlobalSearchProps {
 export default function GlobalSearch({ open, onClose }: GlobalSearchProps) {
   const navigate = useNavigate();
   const { permissions } = useAuth();
+  const { enabled } = useModules();
   const [keyword, setKeyword] = useState('');
 
   const index = useMemo(
-    () => buildMenuSearchIndex(filterMenuByPermission(navigation, permissions)),
-    [permissions],
+    () => buildMenuSearchIndex(filterMenuByPermission(filterMenuByModule(navigation, enabled), permissions)),
+    [enabled, permissions],
   );
 
   const results = useMemo(() => {

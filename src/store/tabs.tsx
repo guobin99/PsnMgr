@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { dashboardNode, findNodeByPath } from '@/config/menu';
+import { dashboardNode, findNodeByPath, moduleKeyOfNode } from '@/config/menu';
 import { useAuth } from '@/store/auth';
+import { useModules } from '@/store/modules';
 import { hasPermission } from '@/utils/permission';
 import type { PageTab } from '@/types/navigation';
 
@@ -27,6 +28,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { permissions } = useAuth();
+  const { enabled, isEnabled } = useModules();
   const [tabs, setTabs] = useState<PageTab[]>([dashboardTab()]);
 
   const openTab = useCallback(
@@ -34,8 +36,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       if (path === DASHBOARD_PATH) return;
       const node = findNodeByPath(path);
       if (!node?.path) return;
-      // 无页面权限的直连不开页签，避免页签里出现只能看到 403 的入口
+      // 无页面权限或模块已停用的直连不开页签，避免页签里出现只能看到 403 的入口
       if (!hasPermission(permissions, node.permission)) return;
+      if (!isEnabled(moduleKeyOfNode(node))) return;
       setTabs((previous) => {
         const exists = previous.some((tab) => tab.path === path);
         if (exists) {
@@ -44,12 +47,24 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         return [...previous, { key: path, path, title: node.label, closable: true }];
       });
     },
-    [permissions],
+    [permissions, isEnabled],
   );
 
   useEffect(() => {
     openTab(location.pathname);
   }, [location.pathname, openTab]);
+
+  /** 模块停用后关闭相关页签；当前地址保留，由路由守卫展示“模块未启用” */
+  useEffect(() => {
+    setTabs((previous) => {
+      const next = previous.filter((tab) => {
+        if (tab.path === DASHBOARD_PATH) return true;
+        const node = findNodeByPath(tab.path);
+        return !node || isEnabled(moduleKeyOfNode(node));
+      });
+      return next.length > 0 ? next : [dashboardTab()];
+    });
+  }, [enabled, isEnabled]);
 
   /** 关闭激活页签时按「右侧相邻 → 左侧相邻 → 工作台」回退 */
   const closeTab = useCallback(

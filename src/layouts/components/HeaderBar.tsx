@@ -12,8 +12,9 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { buildDomainEntries, filterMenuByPermission, getDomainOf, navigation } from '@/config/menu';
+import { buildDomainEntries, filterMenuByModule, filterMenuByPermission, getDomainOf, navigation } from '@/config/menu';
 import { useAuth } from '@/store/auth';
+import { useModules } from '@/store/modules';
 import { useTabs } from '@/store/tabs';
 import AppBreadcrumb from './AppBreadcrumb';
 import GlobalSearch from './GlobalSearch';
@@ -46,14 +47,15 @@ export default function HeaderBar({ collapsed, isMobile, onToggle }: HeaderBarPr
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { permissions } = useAuth();
+  const { enabled } = useModules();
   const { refresh } = useTabs();
   const [searchOpen, setSearchOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [notices, setNotices] = useState(initialNotices);
 
   const visibleDomains = useMemo(
-    () => buildDomainEntries(filterMenuByPermission(navigation, permissions)),
-    [permissions],
+    () => buildDomainEntries(filterMenuByPermission(filterMenuByModule(navigation, enabled), permissions)),
+    [enabled, permissions],
   );
   const currentDomain = getDomainOf(pathname);
   const unreadCount = notices.filter((notice) => !notice.read).length;

@@ -3,8 +3,9 @@ import { Input, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { filterMenuByPermission, findNodeByPath, getOpenKeys, navigation } from '@/config/menu';
+import { filterMenuByModule, filterMenuByPermission, findNodeByPath, getOpenKeys, navigation } from '@/config/menu';
 import { useAuth } from '@/store/auth';
+import { useModules } from '@/store/modules';
 import type { NavNode } from '@/types/navigation';
 
 interface SideMenuProps {
@@ -45,10 +46,14 @@ export default function SideMenu({ collapsed = false, onNavigate }: SideMenuProp
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { permissions } = useAuth();
+  const { enabled } = useModules();
   const [keyword, setKeyword] = useState('');
   const [openKeys, setOpenKeys] = useState<string[]>(() => getOpenKeys(pathname));
 
-  const permittedTree = useMemo(() => filterMenuByPermission(navigation, permissions), [permissions]);
+  const permittedTree = useMemo(
+    () => filterMenuByPermission(filterMenuByModule(navigation, enabled), permissions),
+    [enabled, permissions],
+  );
   const visibleTree = useMemo(() => filterByKeyword(permittedTree, keyword), [permittedTree, keyword]);
   const menuItems = useMemo(() => toMenuItems(visibleTree), [visibleTree]);
   const selectedKey = findNodeByPath(pathname)?.key;

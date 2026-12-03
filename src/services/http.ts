@@ -4,6 +4,9 @@ import { readText, STORAGE_KEYS } from '@/utils/storage';
 /** 全局未授权事件：任一接口 401 时派发一次，由会话上下文统一清理 */
 export const UNAUTHORIZED_EVENT = 'psnmgr:unauthorized';
 
+/** 模块被停用事件：接口返回 40303 时派发，由模块上下文刷新启用清单 */
+export const MODULE_DISABLED_EVENT = 'psnmgr:module-disabled';
+
 const SUCCESS_CODES: Array<string | number> = [0, 200, '0', '200', 'SUCCESS', 'OK'];
 
 export class ApiError extends Error {
@@ -36,7 +39,7 @@ client.interceptors.request.use((config) => {
 });
 
 function normalizeError(error: unknown): ApiError {
-  const axiosError = error as AxiosError<{ message?: string }>;
+  const axiosError = error as AxiosError<{ message?: string; code?: string | number }>;
   if (!axiosError.response) {
     return new ApiError('网络异常或服务不可用，请稍后重试', { network: true });
   }
@@ -49,6 +52,12 @@ function normalizeError(error: unknown): ApiError {
     return new ApiError('登录状态已失效，请重新登录', { status, network: false });
   }
   if (status === 403) {
+    const body = axiosError.response.data;
+    // 模块停用属于配置态，不应提示成“无权限”；同时刷新模块清单让菜单立即收敛
+    if (String(body?.code) === '40303') {
+      window.dispatchEvent(new CustomEvent(MODULE_DISABLED_EVENT));
+      return new ApiError(body?.message ?? '模块未启用', { code: '40303', status, network: false });
+    }
     return new ApiError('无权限访问该资源', { status, network: false });
   }
   return new ApiError(axiosError.response.data?.message ?? '服务返回异常，请稍后重试', { status, network: false });

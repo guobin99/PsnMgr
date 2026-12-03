@@ -8,6 +8,7 @@ import NotFoundPage from '@/pages/NotFoundPage';
 import { buildDomainEntries, flattenLeaves, navigation } from '@/config/menu';
 import RequireAuth from './RequireAuth';
 import PermissionGate from './PermissionGate';
+import ModuleGate from './ModuleGate';
 import { resolvePage } from './pageRegistry';
 
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
@@ -36,9 +37,11 @@ const pageRoutes = flattenLeaves(navigation)
         key={node.path}
         path={node.path}
         element={boundary(
-          <PermissionGate permission={node.permission}>
-            {RealPage ? <RealPage /> : <ModulePage />}
-          </PermissionGate>,
+          <ModuleGate moduleKey={node.moduleKey}>
+            <PermissionGate permission={node.permission}>
+              {RealPage ? <RealPage /> : <ModulePage />}
+            </PermissionGate>
+          </ModuleGate>,
         )}
       />
     );

@@ -15,9 +15,10 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { findNodeByPath } from '@/config/menu';
+import { findNodeByPath, moduleKeyOfNode } from '@/config/menu';
 import { usePermission } from '@/hooks/usePermission';
 import { useAuth } from '@/store/auth';
+import { useModules } from '@/store/modules';
 
 interface ConsumeRecord {
   key: string;
@@ -54,7 +55,14 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { has } = usePermission();
+  const { isEnabled } = useModules();
   const [period, setPeriod] = useState<'week' | 'month'>('week');
+
+  /** 入口同时受模块开关与权限约束，避免点了才提示模块未启用 */
+  const available = (path: string) => {
+    const node = findNodeByPath(path);
+    return has(node?.permission) && isEnabled(node ? moduleKeyOfNode(node) : path.split('/')[1]);
+  };
 
   const quickEntries = [
     { label: '人员档案', path: '/card/person', icon: <TeamOutlined /> },
@@ -63,25 +71,25 @@ export default function DashboardPage() {
     { label: '门禁记录', path: '/access/record/normal', icon: <SafetyCertificateOutlined /> },
     { label: '订餐订单', path: '/meal/order', icon: <CoffeeOutlined /> },
     { label: '访客审核', path: '/visitor/approve', icon: <TeamOutlined /> },
-  ].filter((entry) => has(findNodeByPath(entry.path)?.permission));
+  ].filter((entry) => available(entry.path));
 
   const todos = [
     { title: '访客预约审批', count: 8, note: '最早预约今天 14:30', path: '/visitor/approve', tone: 'orange' },
     { title: '考勤增补刷卡', count: 12, note: '今日新增 5 条申请', path: '/attendance/makeup-card', tone: 'blue' },
     { title: '门禁报警待处理', count: 3, note: '含 1 条高优先级事件', path: '/access/record/alarm', tone: 'red' },
     { title: '消费流水待复核', count: 6, note: '来自 2 台消费终端', path: '/consume/correction', tone: 'cyan' },
-  ].filter((item) => has(findNodeByPath(item.path)?.permission));
+  ].filter((item) => available(item.path));
 
   const chartValues = chartData[period];
   const labels = period === 'week' ? ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] : chartValues.map((_, index) => `${index * 2 + 1}日`);
   const dateText = useMemo(() => dayjs().format('YYYY年MM月DD日 dddd'), []);
 
   const stats = [
-    { title: '在册人员', value: '12,486', unit: '人', note: '本月新增 126 人', icon: <TeamOutlined />, tone: 'blue' },
-    { title: '今日消费金额', value: '32,680.50', unit: '元', note: '共 2,846 笔交易', icon: <WalletOutlined />, tone: 'cyan' },
-    { title: '今日出勤率', value: '96.8', unit: '%', note: '较昨日提升 0.6%', icon: <IdcardOutlined />, tone: 'violet' },
-    { title: '在线设备', value: '126', unit: '/ 132 台', note: '在线率 95.5%', icon: <SafetyCertificateOutlined />, tone: 'green' },
-  ];
+    { title: '在册人员', value: '12,486', unit: '人', note: '本月新增 126 人', icon: <TeamOutlined />, tone: 'blue', moduleKey: 'card' },
+    { title: '今日消费金额', value: '32,680.50', unit: '元', note: '共 2,846 笔交易', icon: <WalletOutlined />, tone: 'cyan', moduleKey: 'consume' },
+    { title: '今日出勤率', value: '96.8', unit: '%', note: '较昨日提升 0.6%', icon: <IdcardOutlined />, tone: 'violet', moduleKey: 'attendance' },
+    { title: '在线设备', value: '126', unit: '/ 132 台', note: '在线率 95.5%', icon: <SafetyCertificateOutlined />, tone: 'green', moduleKey: 'card' },
+  ].filter((stat) => isEnabled(stat.moduleKey));
 
   return (
     <div className="dashboard-page">
@@ -92,7 +100,7 @@ export default function DashboardPage() {
           <p>{dateText} · 这里是今日园区运营概况</p>
         </div>
         <div className="welcome-actions">
-          <Button onClick={() => navigate('/report/overview')}>查看报表</Button>
+          {isEnabled('report') ? <Button onClick={() => navigate('/report/overview')}>查看报表</Button> : null}
           <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/card/person')}>新增人员</Button>
         </div>
       </section>
@@ -141,7 +149,7 @@ export default function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="dashboard-card todo-card" title="我的待办" extra={<Button type="link" onClick={() => navigate('/visitor/approve')}>全部待办<ArrowRightOutlined /></Button>}>
+        <Card className="dashboard-card todo-card" title="我的待办" extra={isEnabled('visitor') ? <Button type="link" onClick={() => navigate('/visitor/approve')}>全部待办<ArrowRightOutlined /></Button> : null}>
           <div className="todo-list">
             {todos.map((item) => (
               <button key={item.title} className="todo-item" onClick={() => navigate(item.path)}>
@@ -187,13 +195,15 @@ export default function DashboardPage() {
         </Card>
       </section>
 
-      <Card
-        className="dashboard-card recent-card"
-        title="最新消费流水"
-        extra={<Button type="link" onClick={() => navigate('/consume/records')}>查看全部<ArrowRightOutlined /></Button>}
-      >
-        <Table columns={columns} dataSource={records} pagination={false} size="middle" scroll={{ x: 680 }} />
-      </Card>
+      {isEnabled('consume') ? (
+        <Card
+          className="dashboard-card recent-card"
+          title="最新消费流水"
+          extra={<Button type="link" onClick={() => navigate('/consume/records')}>查看全部<ArrowRightOutlined /></Button>}
+        >
+          <Table columns={columns} dataSource={records} pagination={false} size="middle" scroll={{ x: 680 }} />
+        </Card>
+      ) : null}
     </div>
   );
 }

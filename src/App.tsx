@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import AppRouter from '@/router';
 import { AuthProvider } from '@/store/auth';
+import { ModulesProvider } from '@/store/modules';
 import { TabsProvider } from '@/store/tabs';
 
 dayjs.locale('zh-cn');
@@ -50,9 +51,11 @@ export default function App() {
     >
       <AntdApp>
         <AuthProvider>
-          <TabsProvider>
-            <AppRouter />
-          </TabsProvider>
+          <ModulesProvider>
+            <TabsProvider>
+              <AppRouter />
+            </TabsProvider>
+          </ModulesProvider>
         </AuthProvider>
       </AntdApp>
     </ConfigProvider>
