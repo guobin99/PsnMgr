@@ -123,3 +123,85 @@
 - Net 后端：无法用 dotnet 直接编译（.NET Framework 项目），已做改动核对与括号配对检查（花括号 229/229、圆括号 905/905）。
 - 三个前端：`tsc --noEmit` 全部通过。
 - 全系统源码扫描：剩余「卡类」「卡密码」均为 0 处。
+
+---
+
+## 八、追加变更（2026-12-04 第三轮）
+
+### 8.1 IC 卡开户必须同时开卡
+
+规则：`ST_CardInfo.Card_Type` 为 IC 卡时，开户金额写在卡片上，所以开户必须同时写卡（卡号必填）；ID 卡允许只建虚拟账户、事后再开卡。
+
+**前端（三前端同步）**
+
+- 新增统一开户组件 `src/components/CardReader/OpenAccountModal.tsx`，「开户与销户」与「人员档案」两处共用。
+- IC 卡：卡号 `required`，表单上方提示「IC 卡开户：必须同时开卡（金额写在卡片上）」，提交时再兜底校验一次；写卡成功后落库。
+- ID 卡：提示「可不开卡开户」，卡号留空即虚拟账户。
+- 开卡弹窗（`IssueCardModal`）在 IC 卡开卡时先取账户详情，把库内主账户/小账户余额写入卡片，避免出现「库里有余额、卡内 0 元」的不一致。
+
+**后端（两版同步）**
+
+- `POST /api/card/accounts/open`：IC 卡且 `CardNo` 为空时返回 `40005`「账户信息登记的卡类型为 IC 卡，开户必须同时写入卡片（卡号不能为空）」。
+- 人员导入自动开户：IC 卡且该行未填卡号时**不自动开户**（人员照常导入），后续用「开卡」补开；预演新增返回 `autoOpenNoCardCount`，前端在预演结果中以黄色提示行数。
+- 文件：NetCore `Controllers/Card/CardAccountsController.cs`、`Controllers/Card/CardImportsController.cs`；Net `Controllers/Card/BsAccountsController.cs`、`Controllers/Card/BsImportsController.cs`。
+
+### 8.2 人员档案开户窗体与「开户与销户」一致
+
+- 「开户与销户」页与「人员档案」页的开户弹窗统一为 `OpenAccountModal`，同一套字段与流程：帐户类别、卡号（读卡/手输）、卡序列号、帐户密码、有效期、开户充值、小账户、备注、黑名单确认，以及 IC 卡先写卡后落库。
+- 人员档案入口的差异仅有两处默认值：密码默认 `1111`、备注默认「人员档案开户」。
+- 原人员档案的简化开户弹窗（只落库、无读卡/小账户/卡序列号）已移除，避免两套逻辑分叉。
+
+### 8.3 凭证号一键生成
+
+- 新增 `newVoucherNo()`（`pages/card/accountShared.tsx`）：`PZ + yyyyMMddHHmmss + 3 位随机数`。
+- 销户弹窗「凭证号」输入框右侧新增 ⚡ 图标，点击即填入自动生成的凭证号，仍可手工覆盖。
+- 三前端同步。
+
+### 8.4 本轮验证
+
+- NetCore 后端：`dotnet build`（输出到临时目录，避开正在运行的服务进程占用）成功，0 错误。
+- Net 后端：.NET Framework 项目，无法用 dotnet 编译，已做改动核对与括号配对检查（`BsAccountsController` 229/229、909/909；`BsImportsController` 180/180、708/708）。
+- 三个前端：`tsc --noEmit` 全部通过。
+
+---
+
+## 九、追加变更（2026-12-04 第四轮）：IC 卡未输卡序列号时写卡自动读取
+
+### 9.1 规则
+
+`ST_CardInfo.Card_Type` 为 IC 卡时，`ST_Person.Card_SN` 记录的是卡片物理序列号（CS 端写卡前会用 `Card_SN` 读卡复核，序列号不符即拒绝写卡）。因此卡序列号必须来自实物卡本身，不能靠人工记忆或抄错。
+
+新规则：**IC 卡写卡时，卡序列号留空则自动从卡片读取并登记；手输值与卡片实际序列号不一致时，以卡片为准更正并提示。**
+
+### 9.2 前端（三前端同步）
+
+覆盖三个会「写卡」并且会登记 `Card_SN` 的入口：
+
+| 入口 | 组件/页面 | 落库接口 |
+| --- | --- | --- |
+| 开户（含人员档案开户） | `components/CardReader/OpenAccountModal.tsx` | `POST /api/card/accounts/open` |
+| 开卡 | `components/CardReader/IssueCardModal.tsx` | `POST /api/card/accounts/{id}/issue-card` |
+| 换卡 / 补卡 | `pages/card/CardChangePage.tsx` | `POST /api/card/cards/{id}/change` |
+
+实现要点：
+
+- 写卡时 `writeCard()` 返回的 `uid` 即读到的卡片物理序列号（`transport.waitCard()` 的结果，与 CS `fnReadSN` 同一来源），无需额外再读一次卡。
+- 序列号取值顺序：**卡片实际序列号 → 操作员手输值**；两者都有但不一致时按卡片更正，并 `message.warning` 提示「输入的卡序列号 X 与卡片实际序列号 Y 不一致，已按卡片实际序列号登记」。
+- 操作员没填时 `message.info`「未填卡序列号，已从卡片读取 X 并登记」，并回填到表单字段，便于操作员核对。
+- 落库时用解析后的值（`saveToDb(resolvedCardSn)`），保证 `ST_Person.Card_SN` 与实物卡一致。
+- 写卡确认框（「请把新卡放到读卡器上」）增加「卡序列号」一行：已填显示手输值，未填显示蓝色提示「未填，写入时自动从卡片读取并登记」。
+- 卡序列号输入框提示与占位文案同步调整：`留空则在写卡时自动从卡片读取并登记` / `留空则写卡时自动读取`。
+- 开卡/开户成功提示中附带本次登记的卡序列号。
+
+### 9.3 后端
+
+无改动。卡序列号来自客户端读卡器，服务端无法读取实物卡；`open`、`issue-card`、`change` 三个接口原本就按传入的 `CardSn` 写入 `ST_Person.Card_SN`（非 IC 卡仍拒绝传值，返回 `40014`）。
+
+### 9.4 演示环境
+
+- `PsnMgrDemo`：`adapter.ts` 的开户、开卡模拟处理补记 `cardSn`（账户行与人员档案），演示时开户列表的「卡序列号」列能看到自动登记的值。
+
+### 9.5 本轮验证
+
+- 三个前端：`tsc --noEmit` 全部通过。
+- 后端未改动。
