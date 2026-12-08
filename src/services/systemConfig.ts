@@ -1,7 +1,6 @@
 import { request } from '@/services/http';
 import type {
   BlacklistItem,
-  BlacklistLogRow,
   CardLookup,
   CleanupPreview,
   ConsistencyItem,
@@ -331,23 +330,8 @@ export function runCleanup(data: {
   });
 }
 
-export function runSettle(data: {
-  CutoffDate: string;
-  ConfirmText: string;
-  BackupJobId?: number;
-  BackupDone?: boolean;
-  CsExited?: boolean;
-  Note?: string;
-}) {
-  return request<{
-    jobId: number;
-    runId: number;
-    status: number;
-    settleDate: string;
-    from: string;
-    to: string;
-    lastDate?: string | null;
-  }>({
+export function runSettle(data: { CutoffDate: string; BackupDone: boolean; CsExited: boolean }) {
+  return request<{ jobId: number; status: number }>({
     url: '/system/maintenance/settle',
     method: 'post',
     data,
@@ -385,36 +369,11 @@ export function addBlacklist(data: { Card_No: string; Person_ID?: number; Reason
 }
 
 export function importBlacklist(items: Array<{ cardNo: string; reason?: string }>) {
-  return request<{
-    batchNo: string;
-    total: number;
-    added: number;
-    duplicate: number;
-    skipped: number;
-    failed: number;
-    errors: Array<{ line: number; cardNo: string; message: string }>;
-  }>({
+  return request<{ added: number; skipped: number; errors: string[] }>({
     url: '/system/blacklist/import',
     method: 'post',
     data: { Items: items },
   });
-}
-
-/** 单条黑名单记录的操作留痕（加入 / 导入 / 释放） */
-export function fetchBlacklistHistory(id: number): Promise<{ cardNo: string; items: BlacklistLogRow[] }> {
-  return request({ url: `/system/blacklist/${id}/history`, method: 'get' });
-}
-
-/** 全部黑名单操作留痕（分页） */
-export function fetchBlacklistLogs(params: {
-  cardNo?: string;
-  action?: string;
-  begin?: string;
-  end?: string;
-  page?: number;
-  pageSize?: number;
-}): Promise<{ total: number; items: BlacklistLogRow[] }> {
-  return request({ url: '/system/blacklist/logs', method: 'get', params });
 }
 
 export function releaseBlacklist(id: number, reason: string) {
