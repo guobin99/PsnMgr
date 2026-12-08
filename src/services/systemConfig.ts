@@ -349,7 +349,7 @@ export function createTransfer(data: { TaskCode: string; Direction: string; Targ
 /* ---------------- 黑名单 ---------------- */
 
 export function fetchBlacklist(params: Record<string, unknown>) {
-  return request<{ total: number; items: BlacklistItem[] }>({ url: '/system/blacklist', method: 'get', params });
+  return request<{ total: number; items: BlacklistItem[] }>({ url: '/system/blacklist/list', method: 'get', params });
 }
 
 export function fetchBlacklistItem(id: number): Promise<BlacklistItem> {
