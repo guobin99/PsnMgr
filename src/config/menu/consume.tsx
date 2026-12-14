@@ -21,6 +21,7 @@ export const consumeDomain: DomainSeed = {
         ['终端机设置', '/consume/terminal', 'consume:terminal:view'],
         ['键值设置', '/consume/keyvalue', 'consume:keyvalue:view'],
         ['生物识别消费机管理', '/consume/biometric', 'consume:biometric:view'],
+        ['端机状态', '/consume/terminal-state', 'consume:mocstate:view'],
       ],
     },
     {
