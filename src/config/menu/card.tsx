@@ -1,6 +1,6 @@
 import type { DomainSeed } from '@/types/navigation';
 
-/** 卡务中心：5 个分组、29 个页面 */
+/** 卡务中心：5 个分组、30 个页面 */
 export const cardDomain: DomainSeed = {
   key: 'card',
   label: '卡务中心',
@@ -42,6 +42,7 @@ export const cardDomain: DomainSeed = {
         ['补贴发放', '/card/subsidy', 'card:subsidy:view'],
         ['出纳授权', '/card/cashier-auth', 'card:cashierAuth:view'],
         ['支付订单与日志', '/card/pay-order', 'card:payOrder:view'],
+        ['余额校准', '/card/balance-adjust', 'card:adjust:view'],
       ],
     },
     {

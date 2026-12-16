@@ -38,6 +38,35 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
+/** 从后端错误体提取可读信息：兼容 Api 信封(message)、Web API 2(Message/MessageDetail)、ValidationProblemDetails(errors/title/detail) */
+function extractServerMessage(body: unknown, fallback: string): string {
+  if (!body || typeof body !== 'object') return fallback;
+  const data = body as {
+    message?: unknown;
+    Message?: unknown;
+    MessageDetail?: unknown;
+    title?: unknown;
+    detail?: unknown;
+    errors?: Record<string, string[] | string>;
+  };
+  if (typeof data.message === 'string' && data.message.trim()) return data.message;
+  // .NET Framework(Web API 2) 的框架级错误体是 PascalCase 的 Message / MessageDetail
+  if (typeof data.Message === 'string' && data.Message.trim()) {
+    const message = data.Message.trim();
+    const detail = typeof data.MessageDetail === 'string' ? data.MessageDetail.trim() : '';
+    return detail ? `${message}（${detail}）` : message;
+  }
+  if (data.errors && typeof data.errors === 'object') {
+    for (const value of Object.values(data.errors)) {
+      if (Array.isArray(value) && value.length && typeof value[0] === 'string' && value[0].trim()) return value[0];
+      if (typeof value === 'string' && value.trim()) return value;
+    }
+  }
+  if (typeof data.detail === 'string' && data.detail.trim()) return data.detail;
+  if (typeof data.title === 'string' && data.title.trim()) return data.title;
+  return fallback;
+}
+
 function normalizeError(error: unknown): ApiError {
   const axiosError = error as AxiosError<{ message?: string; code?: string | number }>;
   if (!axiosError.response) {
@@ -56,11 +85,14 @@ function normalizeError(error: unknown): ApiError {
     // 模块停用属于配置态，不应提示成“无权限”；同时刷新模块清单让菜单立即收敛
     if (String(body?.code) === '40303') {
       window.dispatchEvent(new CustomEvent(MODULE_DISABLED_EVENT));
-      return new ApiError(body?.message ?? '模块未启用', { code: '40303', status, network: false });
+      return new ApiError(extractServerMessage(body, '模块未启用'), { code: '40303', status, network: false });
     }
-    return new ApiError('无权限访问该资源', { status, network: false });
+    return new ApiError(extractServerMessage(body, '无权限访问该资源'), { status, network: false });
   }
-  return new ApiError(axiosError.response.data?.message ?? '服务返回异常，请稍后重试', { status, network: false });
+  return new ApiError(
+    extractServerMessage(axiosError.response.data, '服务返回异常，请稍后重试'),
+    { status, network: false },
+  );
 }
 
 client.interceptors.response.use(
@@ -81,7 +113,7 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
   if (body && typeof body === 'object' && 'code' in (body as ResponseBody<T>)) {
     const envelope = body as ResponseBody<T>;
     if (!SUCCESS_CODES.includes(envelope.code as string | number)) {
-      throw new ApiError(envelope.message ?? '服务返回异常，请稍后重试', { code: envelope.code, status: response.status });
+      throw new ApiError(extractServerMessage(body, '服务返回异常，请稍后重试'), { code: envelope.code, status: response.status });
     }
     return envelope.data as T;
   }
