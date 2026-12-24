@@ -32,9 +32,14 @@ const client = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+/** 批量登记/作业查询可能逐条写库，放宽超时避免被全局 20 秒误判为“网络异常” */
+const LONG_TIMEOUT_PATH = /\/batch(?:\/|$)|\/batch-jobs(?:\/|$)/i;
+const LONG_TIMEOUT_MS = 180000;
+
 client.interceptors.request.use((config) => {
   const token = readText(STORAGE_KEYS.token);
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (LONG_TIMEOUT_PATH.test(config.url || '')) config.timeout = LONG_TIMEOUT_MS;
   return config;
 });
 
@@ -69,7 +74,14 @@ function extractServerMessage(body: unknown, fallback: string): string {
 
 function normalizeError(error: unknown): ApiError {
   const axiosError = error as AxiosError<{ message?: string; code?: string | number }>;
+  const isTimeout = axiosError.code === 'ECONNABORTED' || axiosError.code === 'ETIMEDOUT'
+    || (typeof axiosError.message === 'string' && /timeout/i.test(axiosError.message));
   if (!axiosError.response) {
+    if (isTimeout) {
+      return new ApiError('请求超时，服务端可能仍在执行或已完成写入，请刷新列表确认结果后再试', {
+        code: 'CLIENT_TIMEOUT', status: 408, network: true,
+      });
+    }
     return new ApiError('网络异常或服务不可用，请稍后重试', { network: true });
   }
   const status = axiosError.response.status;
