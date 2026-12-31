@@ -610,3 +610,18 @@
   color: #ad6800;
   margin-bottom: 10px;
 }
+
+/* 考勤数据与统计报表：未计算行、打印样式 */
+.kq-row-uncalculated > td {
+  background: #fafafa !important;
+  color: #8c8c8c !important;
+}
+.kq-print-head { display: none; }
+@media print {
+  .ant-layout-sider, .ant-layout-header, .ant-menu, .att-header-extra, .no-print, button { display: none !important; }
+  .kq-print-head { display: block !important; margin-bottom: 8px; font-size: 13px; }
+  .ant-table { overflow: visible !important; }
+  .ant-table-container { overflow: visible !important; }
+  .ant-table-content, .ant-table-body { overflow: visible !important; max-height: none !important; }
+  .ant-table-cell-fix-left, .ant-table-cell-fix-right { position: static !important; }
+}

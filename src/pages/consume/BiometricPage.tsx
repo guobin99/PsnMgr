@@ -38,7 +38,6 @@ import { usePermission } from '@/hooks/usePermission';
 import type {
   ConsumeBioBatchItemResult,
   ConsumeBioDeviceRow,
-  ConsumeBioDeptRow,
   ConsumeBioLogRow,
   ConsumeBioNameLogRow,
   ConsumeBioPersonRow,
@@ -63,6 +62,7 @@ import {
 import { fetchCardDeptTree } from '@/services/card';
 import type { CardDeptNode } from '@/types/card';
 import {
+  ConsumeDeptSelect,
   ConsumeEmpty,
   ConsumeHint,
   ConsumePageHeader,
@@ -152,7 +152,6 @@ export default function ConsumeBiometricPage() {
   const [personKeyword, setPersonKeyword] = useState('');
   const [onlyRegistered, setOnlyRegistered] = useState(false);
   const [persons, setPersons] = useState<ConsumeBioPersonRow[]>([]);
-  const [departments, setDepartments] = useState<ConsumeBioDeptRow[]>([]);
   const [personTotal, setPersonTotal] = useState(0);
   const [personPage, setPersonPage] = useState(1);
   const [personPageSize, setPersonPageSize] = useState(50);
@@ -254,7 +253,6 @@ export default function ConsumeBiometricPage() {
         pageSize: personPageSize,
       });
       setPersons(result.items ?? []);
-      setDepartments(result.departments ?? []);
       setPersonTotal(result.total ?? 0);
       setCheckedPersons((prev) => prev.filter((no) => (result.items ?? []).some((row) => row.personNo === no)));
     } catch (error) {
@@ -360,10 +358,6 @@ export default function ConsumeBiometricPage() {
     () => filterCardDeptNodes(treeDeptNodes, deptKeyword).length,
     [treeDeptNodes, deptKeyword],
   );
-  const deptOptions = useMemo(
-    () => departments.map((item) => ({ value: item.deptNo, label: `${item.deptNo} ${item.deptName ?? ''}` })),
-    [departments],
-  );
   const checkedPersonRows = useMemo(
     () => persons.filter((row) => row.personNo && checkedPersons.includes(row.personNo)),
     [persons, checkedPersons],
@@ -402,7 +396,7 @@ export default function ConsumeBiometricPage() {
     setAction(kind);
   };
 
-  const runPreview = async (mode: 'all' | 'dept' | 'persons' = scopeMode) => {
+  const runPreview = async (mode: 'all' | 'dept' | 'persons' = scopeMode, deptNoOverride: string | undefined = deptNo) => {
     const mocNo = checkedMocs[0] ?? activeMoc;
     if (!mocNo) {
       setScope(null);
@@ -413,7 +407,7 @@ export default function ConsumeBiometricPage() {
       return;
     }
     const body =
-      mode === 'persons' ? { PersonNos: checkedPersons } : mode === 'dept' && deptNo ? { DeptNo: deptNo } : {};
+      mode === 'persons' ? { PersonNos: checkedPersons } : mode === 'dept' && deptNoOverride ? { DeptNo: deptNoOverride } : {};
     setScopeLoading(true);
     try {
       const result = await previewBioScope(mocNo, body);
@@ -601,7 +595,7 @@ export default function ConsumeBiometricPage() {
       title: '可下发',
       dataIndex: 'canSync',
       width: 90,
-      render: (value: boolean) => (value ? <Tag color="green">可以</Tag> : <Tag color="gold">需补特征</Tag>),
+      render: (value: boolean) => (value ? <Tag color="green">可以</Tag> : <Tag color="gold">编号为空</Tag>),
     },
   ];
 
@@ -689,19 +683,16 @@ export default function ConsumeBiometricPage() {
               ]}
             />
             {scopeMode === 'dept' ? (
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                style={{ width: '100%' }}
-                placeholder="选择部门（含下级）"
-                value={deptNo}
-                onChange={(value) => {
-                  setDeptNo(value);
+              <ConsumeDeptSelect
+                value={cardDeptId}
+                onChange={(deptId, nextDeptNo) => {
+                  setCardDeptId(deptId);
+                  setDeptNo(nextDeptNo);
+                  setPersonPage(1);
                   setScope(null);
-                  void runPreview('dept');
+                  void runPreview('dept', nextDeptNo);
                 }}
-                options={deptOptions}
+                width="100%"
               />
             ) : null}
             <Space size={12}>
@@ -724,9 +715,11 @@ export default function ConsumeBiometricPage() {
                   <span>
                     可下发 <b>{intText(scope.withFeature)}</b> 人
                   </span>
-                  <span>
-                    跳过 <b>{intText(scope.total - scope.withFeature)}</b> 人
-                  </span>
+                  {scope.skipped.length > 0 ? (
+                    <span>
+                      跳过 <b>{intText(scope.total - scope.withFeature)}</b> 人
+                    </span>
+                  ) : null}
                   {scope.truncated ? <Tag color="gold">明细已截断</Tag> : null}
                 </Space>
                 {scope.skipped.length > 0 ? (

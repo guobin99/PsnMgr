@@ -14,15 +14,19 @@ export class ApiError extends Error {
 
   status?: number;
 
+  /** 后端业务错误携带的 data（如 40980 needConfirm） */
+  data?: unknown;
+
   /** 网络层异常（超时、断网、服务未启动），演示登录回退据此判定 */
   network: boolean;
 
-  constructor(message: string, options: { code?: string | number; status?: number; network?: boolean } = {}) {
+  constructor(message: string, options: { code?: string | number; status?: number; network?: boolean; data?: unknown } = {}) {
     super(message);
     this.name = 'ApiError';
     this.code = options.code;
     this.status = options.status;
     this.network = options.network ?? false;
+    this.data = options.data;
   }
 }
 
@@ -42,6 +46,16 @@ client.interceptors.request.use((config) => {
   if (LONG_TIMEOUT_PATH.test(config.url || '')) config.timeout = LONG_TIMEOUT_MS;
   return config;
 });
+
+/** ASP.NET Core 框架级模型校验英文提示转中文，避免直接暴露 "The req field is required." */
+function localizeValidation(msg: string): string {
+  const t = msg.trim();
+  if (/A non-empty request body is required/i.test(t)) return '请求内容为空，请重新点击操作或检查网络后重试';
+  const m = /^The (.+) field is required\.?$/i.exec(t);
+  if (m) return `缺少必填参数 ${m[1]}，请重新提交`;
+  if (/The JSON value could not be converted to/i.test(t)) return '请求参数格式有误（存在无效的人员或部门编号），请重新选择后重试';
+  return t;
+}
 
 /** 从后端错误体提取可读信息：兼容 Api 信封(message)、Web API 2(Message/MessageDetail)、ValidationProblemDetails(errors/title/detail) */
 function extractServerMessage(body: unknown, fallback: string): string {
@@ -63,12 +77,12 @@ function extractServerMessage(body: unknown, fallback: string): string {
   }
   if (data.errors && typeof data.errors === 'object') {
     for (const value of Object.values(data.errors)) {
-      if (Array.isArray(value) && value.length && typeof value[0] === 'string' && value[0].trim()) return value[0];
-      if (typeof value === 'string' && value.trim()) return value;
+      if (Array.isArray(value) && value.length && typeof value[0] === 'string' && value[0].trim()) return localizeValidation(value[0]);
+      if (typeof value === 'string' && value.trim()) return localizeValidation(value);
     }
   }
-  if (typeof data.detail === 'string' && data.detail.trim()) return data.detail;
-  if (typeof data.title === 'string' && data.title.trim()) return data.title;
+  if (typeof data.detail === 'string' && data.detail.trim()) return localizeValidation(data.detail);
+  if (typeof data.title === 'string' && data.title.trim()) return localizeValidation(data.title);
   return fallback;
 }
 
@@ -92,18 +106,20 @@ function normalizeError(error: unknown): ApiError {
     window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
     return new ApiError('登录状态已失效，请重新登录', { status, network: false });
   }
+  const bizCode = (axiosError.response.data as { code?: string | number } | undefined)?.code;
+  const bizData = (axiosError.response.data as { data?: unknown } | undefined)?.data;
   if (status === 403) {
     const body = axiosError.response.data;
     // 模块停用属于配置态，不应提示成“无权限”；同时刷新模块清单让菜单立即收敛
     if (String(body?.code) === '40303') {
       window.dispatchEvent(new CustomEvent(MODULE_DISABLED_EVENT));
-      return new ApiError(extractServerMessage(body, '模块未启用'), { code: '40303', status, network: false });
+      return new ApiError(extractServerMessage(body, '模块未启用'), { code: '40303', status, network: false, data: bizData });
     }
-    return new ApiError(extractServerMessage(body, '无权限访问该资源'), { status, network: false });
+    return new ApiError(extractServerMessage(body, '无权限访问该资源'), { code: bizCode, status, network: false, data: bizData });
   }
   return new ApiError(
     extractServerMessage(axiosError.response.data, '服务返回异常，请稍后重试'),
-    { status, network: false },
+    { code: bizCode, status, network: false, data: bizData },
   );
 }
 
@@ -125,7 +141,7 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
   if (body && typeof body === 'object' && 'code' in (body as ResponseBody<T>)) {
     const envelope = body as ResponseBody<T>;
     if (!SUCCESS_CODES.includes(envelope.code as string | number)) {
-      throw new ApiError(extractServerMessage(body, '服务返回异常，请稍后重试'), { code: envelope.code, status: response.status });
+      throw new ApiError(extractServerMessage(body, '服务返回异常，请稍后重试'), { code: envelope.code, status: response.status, data: envelope.data });
     }
     return envelope.data as T;
   }

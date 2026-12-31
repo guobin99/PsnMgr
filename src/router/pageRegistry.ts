@@ -85,6 +85,19 @@ const registry: Record<string, ComponentType> = {
   '/attendance/makeup-card': lazy(() => import('@/pages/attendance/SupplyPage')),
   '/attendance/supplement': lazy(() => import('@/pages/attendance/FillPage')),
 
+  // 考勤管理-考勤数据（6 页）
+  '/attendance/download': lazy(() => import('@/pages/attendance/DownloadImportPage')),
+  '/attendance/raw': lazy(() => import('@/pages/attendance/RawDataPage')),
+  '/attendance/out': lazy(() => import('@/pages/attendance/InOutDataPage')),
+  '/attendance/daily': lazy(() => import('@/pages/attendance/DailyDataPage')),
+  '/attendance/history': lazy(() => import('@/pages/attendance/HistoryDataPage')),
+  '/attendance/biometric': lazy(() => import('@/pages/attendance/BiometricPage')),
+
+  // 考勤管理-统计报表（3 页）
+  '/attendance/report/daily': lazy(() => import('@/pages/attendance/DailyReportPage')),
+  '/attendance/report/month': lazy(() => import('@/pages/attendance/MonthlyReportPage')),
+  '/attendance/report/year': lazy(() => import('@/pages/attendance/YearlyReportPage')),
+
   // 消费管理-基础资料
   '/consume/area': lazy(() => import('@/pages/consume/AreaPage')),
   '/consume/repast': lazy(() => import('@/pages/consume/RepastPage')),

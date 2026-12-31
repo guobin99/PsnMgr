@@ -1,11 +1,11 @@
 import type { DomainSeed } from '@/types/navigation';
 
-/** 考勤管理：5 个分组、26 个页面 */
+/** 考勤管理：4 个分组、23 个页面 */
 export const attendanceDomain: DomainSeed = {
   key: 'attendance',
   label: '考勤管理',
   permission: 'attendance:view',
-  description: '账套与规则、考勤数据、异常处理、拍照考勤与统计报表',
+  description: '账套与规则、考勤数据、异常处理与统计报表',
   groups: [
     {
       key: 'attendance-basic-group',
@@ -25,7 +25,7 @@ export const attendanceDomain: DomainSeed = {
       key: 'attendance-data-group',
       label: '考勤数据',
       items: [
-        ['考勤数据下载', '/attendance/download', 'attendance:download:view'],
+        ['考勤数据导入与整理', '/attendance/download', 'attendance:download:view'],
         ['原始刷卡数据', '/attendance/raw', 'attendance:raw:view'],
         ['外进外出数据', '/attendance/out', 'attendance:out:view'],
         ['每日考勤', '/attendance/daily', 'attendance:daily:view'],
@@ -43,15 +43,6 @@ export const attendanceDomain: DomainSeed = {
         ['加班登记', '/attendance/overtime', 'attendance:overtime:view'],
         ['增补刷卡', '/attendance/makeup-card', 'attendance:makeupCard:view'],
         ['补出勤补加班', '/attendance/supplement', 'attendance:supplement:view'],
-      ],
-    },
-    {
-      key: 'attendance-photo-group',
-      label: '拍照考勤机',
-      items: [
-        ['照片对比', '/attendance/photo-compare', 'attendance:photo:compare'],
-        ['实时显示', '/attendance/photo-realtime', 'attendance:photo:realtime'],
-        ['配置参数', '/attendance/photo-config', 'attendance:photo:config'],
       ],
     },
     {

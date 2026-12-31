@@ -280,7 +280,7 @@ export function ConsumeDeptSelect({
 }: {
   value?: number | null;
   onChange?: (deptId: number | null, deptNo: string | undefined) => void;
-  width?: number;
+  width?: number | string;
   allowClear?: boolean;
 }) {
   const [nodes, setNodes] = useState<CardDeptNode[]>([]);
